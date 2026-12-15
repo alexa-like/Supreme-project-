@@ -38,7 +38,7 @@ jobs:
 
       - name: Install dependencies and Capacitor CLI
         run: |
-          npm ci
+          npm install --legacy-peer-deps
           npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
 
       - name: Build production web bundle
