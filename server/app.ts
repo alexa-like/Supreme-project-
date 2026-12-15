@@ -99,6 +99,61 @@ export function createExpressApp() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '7mb' }));
 
+  // Permissive CORS for Web & Android Capacitor client apps
+  app.use((req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  // Normalize incoming URLs across standard Express server, Vercel Serverless, and rewrites
+  app.use((req, _res, next) => {
+    const matchedPathHeader =
+      (req.headers['x-matched-path'] as string) ||
+      (req.headers['x-vercel-matched-path'] as string) ||
+      (req.headers['x-invoke-path'] as string) ||
+      (req.headers['x-rewrite-url'] as string) ||
+      '';
+
+    if (matchedPathHeader && matchedPathHeader.startsWith('/')) {
+      const queryIndex = req.url.indexOf('?');
+      const queryString = queryIndex !== -1 ? req.url.slice(queryIndex) : '';
+      const cleanHeaderPath = matchedPathHeader.split('?')[0];
+      req.url = `${cleanHeaderPath}${queryString}`;
+    }
+
+    // Clean up any accidental /api/index.ts or /api/index prefixes
+    req.url = req.url.replace(/^\/api\/index(?:\.ts|\.js)?/, '/api');
+
+    // If path does not start with /api, and is not a root-level route (sitemap, robots, uploads, .well-known)
+    if (
+      !req.url.startsWith('/api') &&
+      !req.url.startsWith('/sitemap') &&
+      !req.url.startsWith('/robots') &&
+      !req.url.startsWith('/uploads') &&
+      !req.url.startsWith('/.well-known')
+    ) {
+      req.url = `/api${req.url.startsWith('/') ? '' : '/'}${req.url}`;
+    }
+
+    next();
+  });
+
+  // Base API health/ping route
+  app.get('/api', (_req, res) => {
+    res.json({
+      name: 'Supreme Talented API',
+      status: 'online',
+      storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   // Serve local uploaded images safely when Supabase Storage is not configured
   app.get('/uploads/:filename', (req, res) => {
     const cleanName = path.basename(String(req.params.filename || ''));

@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import type {
   AnalyticsEvent,
   CategoryItem,
@@ -22,9 +23,21 @@ import type {
 import { normalizePhoneDigits } from '../src/utils/commerce';
 import { createInitialSeedState, type LocalDatabaseState } from './seed';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_FILE = path.join(DATA_DIR, 'store.json');
-export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.LAMBDA_TASK_ROOT ||
+    process.env.NETLIFY
+);
+
+const LOCAL_DATA_DIR = path.resolve(process.cwd(), 'data');
+const TMP_DATA_DIR = path.join(os.tmpdir(), 'supreme_store_data');
+
+let currentDataDir = IS_SERVERLESS ? TMP_DATA_DIR : LOCAL_DATA_DIR;
+let currentDbFile = path.join(currentDataDir, 'store.json');
+export let UPLOADS_DIR = path.join(currentDataDir, 'uploads');
+
+let inMemoryState: LocalDatabaseState | null = null;
 
 function getSupabaseAdminClient(): SupabaseClient | null {
   const url = process.env.SUPABASE_URL?.trim();
@@ -40,9 +53,26 @@ export function isSupabaseConfigured(): boolean {
   );
 }
 
-function ensureLocalDirs() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+function ensureLocalDirs(): boolean {
+  try {
+    if (!fs.existsSync(currentDataDir)) fs.mkdirSync(currentDataDir, { recursive: true });
+    if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    return true;
+  } catch {
+    if (currentDataDir !== TMP_DATA_DIR) {
+      try {
+        currentDataDir = TMP_DATA_DIR;
+        currentDbFile = path.join(currentDataDir, 'store.json');
+        UPLOADS_DIR = path.join(currentDataDir, 'uploads');
+        if (!fs.existsSync(currentDataDir)) fs.mkdirSync(currentDataDir, { recursive: true });
+        if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
 }
 
 function hydrateLocalState(parsed: Partial<LocalDatabaseState>): LocalDatabaseState {
@@ -97,28 +127,55 @@ function hydrateLocalState(parsed: Partial<LocalDatabaseState>): LocalDatabaseSt
 }
 
 function readLocalState(): LocalDatabaseState {
-  ensureLocalDirs();
-  if (!fs.existsSync(DB_FILE)) {
-    const initial = createInitialSeedState();
-    fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
+  if (inMemoryState) {
+    return inMemoryState;
   }
+
+  const dirsOk = ensureLocalDirs();
+  if (!dirsOk) {
+    inMemoryState = createInitialSeedState();
+    return inMemoryState;
+  }
+
   try {
-    const raw = fs.readFileSync(DB_FILE, 'utf8');
+    if (!fs.existsSync(currentDbFile)) {
+      const initial = createInitialSeedState();
+      try {
+        fs.writeFileSync(currentDbFile, JSON.stringify(initial, null, 2), 'utf8');
+      } catch {
+        // Read-only filesystem on Vercel
+      }
+      inMemoryState = initial;
+      return inMemoryState;
+    }
+    const raw = fs.readFileSync(currentDbFile, 'utf8');
     const parsed = JSON.parse(raw) as Partial<LocalDatabaseState>;
-    return hydrateLocalState(parsed);
+    inMemoryState = hydrateLocalState(parsed);
+    return inMemoryState;
   } catch {
     const fallback = createInitialSeedState();
-    fs.writeFileSync(DB_FILE, JSON.stringify(fallback, null, 2), 'utf8');
-    return fallback;
+    try {
+      fs.writeFileSync(currentDbFile, JSON.stringify(fallback, null, 2), 'utf8');
+    } catch {
+      // Ignore write failure in serverless
+    }
+    inMemoryState = fallback;
+    return inMemoryState;
   }
 }
 
 function writeLocalState(state: LocalDatabaseState): void {
-  ensureLocalDirs();
-  const tmpFile = `${DB_FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), 'utf8');
-  fs.renameSync(tmpFile, DB_FILE);
+  inMemoryState = state;
+  const dirsOk = ensureLocalDirs();
+  if (!dirsOk) return;
+
+  try {
+    const tmpFile = `${currentDbFile}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), 'utf8');
+    fs.renameSync(tmpFile, currentDbFile);
+  } catch (err) {
+    console.warn('writeLocalState skipped disk sync (in-memory state active):', err);
+  }
 }
 
 // Mapper helpers for Supabase snake_case rows <-> domain camelCase objects
@@ -1275,12 +1332,22 @@ export const store = {
       }
     }
 
-    ensureLocalDirs();
-    const targetPath = path.resolve(UPLOADS_DIR, fileName);
-    if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
-      throw new Error('Invalid upload target path');
+    const dirsOk = ensureLocalDirs();
+    if (dirsOk) {
+      try {
+        const targetPath = path.resolve(UPLOADS_DIR, fileName);
+        if (targetPath.startsWith(UPLOADS_DIR + path.sep)) {
+          fs.writeFileSync(targetPath, buffer);
+          return { url: `/uploads/${fileName}`, storage: 'local' };
+        }
+      } catch (err) {
+        console.warn('Disk upload failed, falling back to base64 data URI:', err);
+      }
     }
-    fs.writeFileSync(targetPath, buffer);
-    return { url: `/uploads/${fileName}`, storage: 'local' };
+
+    return {
+      url: `data:${mimeType};base64,${buffer.toString('base64')}`,
+      storage: 'local',
+    };
   },
 };
