@@ -1,7 +1,24 @@
-import { CheckCircle2, MessageCircle, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  MapPin,
+  MessageCircle,
+  Minus,
+  Plus,
+  Printer,
+  ShoppingBag,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import type { DeliveryZone, Order, Product } from '../../types/domain';
-import { buildWhatsAppOrderUrl, calculateCartTotals, formatNaira } from '../../utils/commerce';
+import type { DeliveryZone, LanguageCode, Order, Product } from '../../types/domain';
+import {
+  buildWhatsAppOrderUrl,
+  calculateCartTotals,
+  DELIVERY_REGION_OPTIONS,
+  estimateDeliveryZoneByRegion,
+  formatNaira,
+} from '../../utils/commerce';
+import { pickLocalized, STOREFRONT_COPY } from '../../utils/i18n';
 
 export interface CartEntry {
   product: Product;
@@ -13,12 +30,15 @@ interface CartDrawerProps {
   items: CartEntry[];
   deliveryZones: DeliveryZone[];
   whatsappNumber: string;
+  lang: LanguageCode;
+  preselectedZoneId?: string;
   onClose: () => void;
   onUpdateQty: (productId: string, delta: number) => void;
   onRemoveItem: (productId: string) => void;
   onClearCart: () => void;
   onOrderCreated: (order: Order) => void;
   onTrackOrder: (trackingCode: string) => void;
+  onPrintOrder: (order: Order) => void;
 }
 
 export function CartDrawer({
@@ -26,14 +46,21 @@ export function CartDrawer({
   items,
   deliveryZones,
   whatsappNumber,
+  lang,
+  preselectedZoneId,
   onClose,
   onUpdateQty,
   onRemoveItem,
   onClearCart,
   onOrderCreated,
   onTrackOrder,
+  onPrintOrder,
 }: CartDrawerProps) {
-  const [selectedZoneId, setSelectedZoneId] = useState<string>(deliveryZones[0]?.id ?? 'lagos');
+  const copy = STOREFRONT_COPY[lang];
+  const [selectedRegion, setSelectedRegion] = useState<string>('');
+  const [selectedZoneId, setSelectedZoneId] = useState<string>(
+    preselectedZoneId || deliveryZones[0]?.id || 'lagos'
+  );
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -52,9 +79,27 @@ export function CartDrawer({
     activeZone?.fee ?? 0
   );
 
+  function handleRegionSelect(regionLabel: string) {
+    setSelectedRegion(regionLabel);
+    if (!regionLabel) return;
+    const matched = estimateDeliveryZoneByRegion(regionLabel, deliveryZones);
+    if (matched) {
+      setSelectedZoneId(matched.id);
+    }
+  }
+
   async function handleCheckoutSubmit(e: FormEvent) {
     e.preventDefault();
     if (!activeZone) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setErrorMsg(
+        lang === 'yo'
+          ? 'Ẹ̀rọ rẹ kò sí lórí íńtánẹ́ẹ̀tì báyìí. Jọ̀wọ́ so mọ́ íńtánẹ́ẹ̀tì láti fi àṣẹ ránṣẹ́.'
+          : 'You are currently offline. Reconnect to place your order cleanly.'
+      );
+      return;
+    }
+
     setErrorMsg(null);
     setSubmitting(true);
 
@@ -67,7 +112,9 @@ export function CartDrawer({
           customerPhone,
           customerEmail: customerEmail || undefined,
           deliveryZoneId: activeZone.id,
-          deliveryAddress,
+          deliveryAddress: selectedRegion && !deliveryAddress.toLowerCase().includes(selectedRegion.split(' ')[0].toLowerCase())
+            ? `${deliveryAddress}, ${selectedRegion}`
+            : deliveryAddress,
           paymentMethod,
           notes: notes || undefined,
           source: 'web',
@@ -104,7 +151,7 @@ export function CartDrawer({
           <div className="flex items-center gap-2.5">
             <ShoppingBag className="h-5 w-5 text-[#143326]" aria-hidden="true" />
             <h2 className="font-display text-lg font-semibold text-[#143326]">
-              {confirmedOrder ? 'Order Confirmed' : `Your Bag (${totals.itemCount})`}
+              {confirmedOrder ? 'Order Confirmed' : `${copy.bagLabel} (${totals.itemCount})`}
             </h2>
           </div>
           <button
@@ -166,7 +213,7 @@ export function CartDrawer({
                 </ul>
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 <a
                   href={buildWhatsAppOrderUrl(whatsappNumber, {
                     trackingCode: confirmedOrder.trackingCode,
@@ -183,28 +230,38 @@ export function CartDrawer({
                   <MessageCircle className="h-4 w-4" aria-hidden="true" />
                   Confirm & Pay via WhatsApp
                 </a>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const code = confirmedOrder.trackingCode;
-                    setConfirmedOrder(null);
-                    onClose();
-                    onTrackOrder(code);
-                  }}
-                  className="inline-flex w-full items-center justify-center rounded-md border border-[#143326]/20 bg-white px-4 py-2.5 text-sm font-semibold text-[#143326] hover:bg-[#F2EFE8] cursor-pointer"
-                >
-                  View in Order Tracker
-                </button>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => onPrintOrder(confirmedOrder)}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#143326]/20 bg-white px-4 py-2.5 text-xs font-semibold text-[#143326] hover:bg-[#F2EFE8] cursor-pointer"
+                  >
+                    <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                    {copy.printReceiptBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const code = confirmedOrder.trackingCode;
+                      setConfirmedOrder(null);
+                      onClose();
+                      onTrackOrder(code);
+                    }}
+                    className="inline-flex w-full items-center justify-center rounded-md border border-[#143326]/20 bg-white px-4 py-2.5 text-xs font-semibold text-[#143326] hover:bg-[#F2EFE8] cursor-pointer"
+                  >
+                    View in Order Tracker
+                  </button>
+                </div>
               </div>
             </div>
           ) : items.length === 0 ? (
             <div className="flex h-64 flex-col items-center justify-center text-center">
               <ShoppingBag className="h-10 w-10 text-[#143326]/30" aria-hidden="true" />
               <p className="mt-3 font-display text-lg font-medium text-[#143326]">
-                Your bag is currently empty
+                {copy.cartEmptyTitle}
               </p>
               <p className="mt-1 max-w-xs text-sm text-[#16241D]/65">
-                Explore HypertesB, protection blends, or herbal black soap to begin an order.
+                {copy.cartEmptySub}
               </p>
             </div>
           ) : (
@@ -214,7 +271,7 @@ export function CartDrawer({
                   <li key={product.id} className="flex items-center justify-between gap-4 py-4">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold text-[#143326]">
-                        {product.name}
+                        {pickLocalized(product.name, product.nameYo, lang)}
                       </p>
                       <p className="mt-0.5 text-xs text-[#16241D]/60">
                         {product.sizeLabel} ·{' '}
@@ -258,7 +315,7 @@ export function CartDrawer({
 
               <form onSubmit={handleCheckoutSubmit} className="space-y-4">
                 <h3 className="font-display text-base font-semibold text-[#143326]">
-                  Delivery & Customer Verification
+                  {copy.checkoutTitle}
                 </h3>
 
                 {errorMsg && (
@@ -267,22 +324,44 @@ export function CartDrawer({
                   </p>
                 )}
 
-                <div>
-                  <label htmlFor="checkout-zone" className="block text-xs font-semibold text-[#16241D]/80">
-                    Delivery Zone
-                  </label>
-                  <select
-                    id="checkout-zone"
-                    value={activeZone?.id ?? ''}
-                    onChange={(e) => setSelectedZoneId(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[#143326]/20 bg-white px-3 py-2 text-sm text-[#16241D] focus:border-[#143326] focus:outline-none"
-                  >
-                    {deliveryZones.map((zone) => (
-                      <option key={zone.id} value={zone.id}>
-                        {zone.name} — {formatNaira(zone.fee)} ({zone.eta})
-                      </option>
-                    ))}
-                  </select>
+                <div className="rounded-lg border border-[#143326]/12 bg-white p-3.5 space-y-3">
+                  <div>
+                    <label htmlFor="checkout-state" className="flex items-center gap-1.5 text-xs font-semibold text-[#143326]">
+                      <MapPin className="h-3.5 w-3.5 text-[#8C5B18]" aria-hidden="true" />
+                      {copy.estimatorLabel}
+                    </label>
+                    <select
+                      id="checkout-state"
+                      value={selectedRegion}
+                      onChange={(e) => handleRegionSelect(e.target.value)}
+                      className="mt-1 w-full rounded-md border border-[#143326]/20 bg-[#FAF8F4] px-3 py-2 text-sm text-[#16241D] focus:border-[#143326] focus:outline-none"
+                    >
+                      <option value="">{copy.estimatorPlaceholder}</option>
+                      {DELIVERY_REGION_OPTIONS.map((opt) => (
+                        <option key={opt.label} value={opt.label}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="checkout-zone" className="block text-xs font-semibold text-[#16241D]/80">
+                      Matched Delivery Zone
+                    </label>
+                    <select
+                      id="checkout-zone"
+                      value={activeZone?.id ?? ''}
+                      onChange={(e) => setSelectedZoneId(e.target.value)}
+                      className="mt-1 w-full rounded-md border border-[#143326]/20 bg-white px-3 py-2 text-sm text-[#16241D] focus:border-[#143326] focus:outline-none"
+                    >
+                      {deliveryZones.map((zone) => (
+                        <option key={zone.id} value={zone.id}>
+                          {zone.name} — {formatNaira(zone.fee)} ({zone.eta})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -400,7 +479,9 @@ export function CartDrawer({
                   disabled={submitting}
                   className="w-full rounded-md bg-[#143326] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#1B4332] disabled:opacity-60 cursor-pointer"
                 >
-                  {submitting ? 'Placing Order...' : `Complete Order · ${formatNaira(totals.total)}`}
+                  {submitting
+                    ? 'Placing Order...'
+                    : `${copy.completeOrderBtn} · ${formatNaira(totals.total)}`}
                 </button>
               </form>
             </div>

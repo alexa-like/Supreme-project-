@@ -1,16 +1,20 @@
 import type {
   AnalyticsEvent,
+  CategoryItem,
   Consultation,
   DeliveryZone,
   FaqItem,
   GalleryItem,
+  InventoryLog,
   Order,
   Product,
   ProductReview,
+  PushSubscriptionRecord,
   StoreSettings,
 } from '../src/types/domain';
 
 export interface LocalDatabaseState {
+  categories: CategoryItem[];
   products: Product[];
   deliveryZones: DeliveryZone[];
   orders: Order[];
@@ -18,6 +22,8 @@ export interface LocalDatabaseState {
   faqs: FaqItem[];
   gallery: GalleryItem[];
   reviews: ProductReview[];
+  inventoryLogs: InventoryLog[];
+  pushSubscriptions: PushSubscriptionRecord[];
   analyticsEvents: AnalyticsEvent[];
   settings: StoreSettings;
   adminCredential: { email: string; passwordHash: string; updatedAt: string } | null;
@@ -27,15 +33,73 @@ export function createInitialSeedState(): LocalDatabaseState {
   const now = new Date().toISOString();
   const dayAgo = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
 
+  const categories: CategoryItem[] = [
+    {
+      id: 'cat-healing',
+      slug: 'healing',
+      name: 'Healing',
+      nameYo: 'Ìwòsàn',
+      description: 'Restorative herbal tonics, roots, and internal wellness formulations.',
+      sortOrder: 1,
+      active: true,
+      createdAt: dayAgo(20),
+    },
+    {
+      id: 'cat-protection',
+      slug: 'protection',
+      name: 'Protection',
+      nameYo: 'Ààbò',
+      description: 'Traditional aromatic resins and safeguarding herbal preparations.',
+      sortOrder: 2,
+      active: true,
+      createdAt: dayAgo(20),
+    },
+    {
+      id: 'cat-cleansing',
+      slug: 'cleansing',
+      name: 'Cleansing',
+      nameYo: 'Ìwẹ̀nùmọ́',
+      description: 'Herbal black soaps, moringa scrubs, and refreshing purification baths.',
+      sortOrder: 3,
+      active: true,
+      createdAt: dayAgo(20),
+    },
+    {
+      id: 'cat-spiritual-blends',
+      slug: 'spiritual-blends',
+      name: 'Spiritual Blends',
+      nameYo: 'Àdàlù Ẹ̀mí',
+      description: 'Anointing oils, incense bundles, and devotion preparations.',
+      sortOrder: 4,
+      active: true,
+      createdAt: dayAgo(20),
+    },
+    {
+      id: 'cat-herbal-tonics',
+      slug: 'herbal-tonics-roots',
+      name: 'Herbal Tonics & Roots',
+      nameYo: 'Àgbo & Gbòǹgbò',
+      description: 'Concentrated root decoctions and bitter infusions.',
+      sortOrder: 5,
+      active: true,
+      createdAt: dayAgo(18),
+    },
+  ];
+
   const products: Product[] = [
     {
       id: 'prod-hypertesb',
       slug: 'hypertesb',
       name: 'HypertesB',
+      nameYo: 'Àgbo HypertesB Imodoye',
       subtitle: 'Imodoye Traditional Liquid Herbal Elixir',
+      subtitleYo: 'Àgbo Ìbílẹ̀ Gidi Láti Ogbómọ̀ṣọ́',
       description:
         'Our flagship herbal formulation prepared in Ogbomoso from hand-selected Nigerian roots, barks, and leaves for holistic vitality, internal balance, and traditional restorative support.',
+      descriptionYo:
+        'Àgbo pàtàkì wa tí a pèsè ní Ogbómọ̀ṣọ́ pẹ̀lú gbòǹgbò, èèpo igi, àti ewéko Nàìjíríà fún okun ara, ìdọ̀gba inú, àti ìwòsàn pípé.',
       price: 25000,
+      costPrice: 11500,
       category: 'Healing',
       imageUrl: '/src/assets/images/product_hypertesb_elixir_1797360491527.jpg',
       indications: [
@@ -50,8 +114,11 @@ export function createInitialSeedState(): LocalDatabaseState {
       ],
       usageGuide:
         'Shake bottle well before each serving. Take 2 tablespoons morning and evening after meals, or follow personalised dosage guidance shared via WhatsApp consultation.',
+      usageGuideYo:
+        'Mi ìgò náà dáadáa kí o tó mu. Mu ṣíbí ńlá méjì láàárọ̀ àti lálẹ́ lẹ́yìn oúnjẹ, tàbí tẹ̀lé ìtọ́sọ́nà WhatsApp wa.',
       sizeLabel: '750ml Bottle',
       stockCount: 42,
+      lowStockThreshold: 8,
       featured: true,
       trending: true,
       active: true,
@@ -62,10 +129,15 @@ export function createInitialSeedState(): LocalDatabaseState {
       id: 'prod-protection-resin',
       slug: 'imodoye-protection-resin-blend',
       name: 'Imodoye Protection Resin & Herb Blend',
+      nameYo: 'Tùràrí Ààbò Imodoye',
       subtitle: 'Sacred Aromatic Shield Preparation',
+      subtitleYo: 'Àdàlù Tùràrí Àti Ewéko Ààbò',
       description:
         'Ethically harvested traditional African resins, dried sage, and protective botanicals prepared according to ancestral Yoruba methods for personal peace and household safeguarding.',
+      descriptionYo:
+        'Tùràrí ilẹ̀ Adúláwọ̀ àti ewéko gbígbẹ tí a ṣe ní ọ̀nà ìbílẹ̀ Yorùbá fún àlàáfíà ọkàn àti ààbò ilé.',
       price: 18500,
+      costPrice: 8200,
       category: 'Protection',
       imageUrl: '/src/assets/images/product_protection_blend_1797360491131.jpg',
       indications: [
@@ -76,8 +148,11 @@ export function createInitialSeedState(): LocalDatabaseState {
       ],
       usageGuide:
         'Place a small spoonful onto glowing charcoal or an incense burner at dawn or dusk while setting clear peaceful intentions.',
+      usageGuideYo:
+        'Fi ìwọ̀n ṣíbí kékeré sórí èédú gbóná ní àárọ̀ tàbí ìrọ̀lẹ́ pẹ̀lú àdúrà àlàáfíà.',
       sizeLabel: '150g Jar & Pouch',
       stockCount: 28,
+      lowStockThreshold: 5,
       featured: true,
       trending: false,
       active: true,
@@ -88,10 +163,15 @@ export function createInitialSeedState(): LocalDatabaseState {
       id: 'prod-black-soap-cleansing',
       slug: 'ogbomoso-black-soap-moringa-cleanse',
       name: 'Ogbomoso Herbal Black Soap & Moringa Scrub',
+      nameYo: 'Ọṣẹ Dúdú Ogbómọ̀ṣọ́ & Ewé Moringa',
       subtitle: 'Pure Botanical Skin & Aura Cleansing',
+      subtitleYo: 'Ọṣẹ Ìwẹ̀nùmọ́ Ara Àti Ẹ̀mí',
       description:
         'Cold-crafted traditional Ose Dudu infused with neem, moringa leaf powder, raw shea butter, and camwood for deep skin renewal and refreshing spiritual cleansing.',
+      descriptionYo:
+        'Ọṣẹ dúdú ìbílẹ̀ tí a pò mọ́ ewé dọ́gọ́yárò, moringa, òrí gidi, àti osùn fún ìwẹ̀nùmọ́ ara àti ìtura.',
       price: 12000,
+      costPrice: 5200,
       category: 'Cleansing',
       imageUrl: '/src/assets/images/product_cleansing_herbs_1797360491145.jpg',
       indications: [
@@ -102,8 +182,11 @@ export function createInitialSeedState(): LocalDatabaseState {
       ],
       usageGuide:
         'Lather gently in warm water using a natural sponge, allow botanicals to rest on the skin for 2 minutes, then rinse thoroughly.',
+      usageGuideYo:
+        'Fọ ara rẹ pẹ̀lú omi gbóná àti kànrìnkàn ìbílẹ̀, jẹ́ kí ó dúró fún ìṣẹ́jú méjì kí o tó sanra.',
       sizeLabel: '400g Twin Pack',
       stockCount: 35,
+      lowStockThreshold: 6,
       featured: true,
       trending: false,
       active: true,
@@ -114,10 +197,15 @@ export function createInitialSeedState(): LocalDatabaseState {
       id: 'prod-spiritual-clarity-oil',
       slug: 'ancestral-spiritual-clarity-oil',
       name: 'Ancestral Spiritual Clarity Infusion Oil',
+      nameYo: 'Òróró Ìtúsílẹ̀ & Àdúrà',
       subtitle: 'Cold-Infused Botanical & Frankincense Drops',
+      subtitleYo: 'Òróró Ewéko Àti Frankincense',
       description:
         'Slow-macerated botanical carrier oil blended with pure frankincense tears, dried aromatic petals, and sacred herbs to promote mental calm, prayer focus, and favour.',
+      descriptionYo:
+        'Òróró àdánidá tí a rẹ̀ pẹ̀lú frankincense àti ewéko mímọ́ fún ìbàlẹ̀ ọkàn, àdúrà, àti ojurere.',
       price: 22000,
+      costPrice: 9800,
       category: 'Spiritual Blends',
       imageUrl: '/src/assets/images/product_spiritual_oil_1797360491374.jpg',
       indications: [
@@ -128,8 +216,11 @@ export function createInitialSeedState(): LocalDatabaseState {
       ],
       usageGuide:
         'Apply 2–3 drops to palms, wrists, or forehead before morning devotion or quiet reflection. External use only.',
+      usageGuideYo:
+        'Fi ìkán méjì sí mẹ́ta pa àtẹ́lẹwọ́ tàbí iwájú orí rẹ ṣáájú àdúrà àárọ̀.',
       sizeLabel: '50ml Amber Dropper',
       stockCount: 19,
+      lowStockThreshold: 5,
       featured: false,
       trending: true,
       active: true,
@@ -140,11 +231,16 @@ export function createInitialSeedState(): LocalDatabaseState {
       id: 'prod-agbo-jedi-bitters',
       slug: 'agbo-jedi-digestive-bitters',
       name: 'Agbo Jedi Digestive Bitters',
+      nameYo: 'Àgbo Jẹ̀díjẹ̀dí & Ìfọ̀nú',
       subtitle: 'Concentrated Root & Bark Infusion',
+      subtitleYo: 'Àgbo Gbòǹgbò Kíkoro Gidi',
       description:
         'Traditional bitter root decoction formulated for gut comfort, occasional indigestion, piles (jedi jedi), and natural internal cleansing without synthetic preservatives.',
+      descriptionYo:
+        'Àgbo gbòǹgbò ìbílẹ̀ tí ó múnádóko fún ìtura ikùn, jẹ̀díjẹ̀dí, àti ìfọ̀nú àdánidá láì sí àdàlù.',
       price: 14500,
-      category: 'Healing',
+      costPrice: 6400,
+      category: 'Herbal Tonics & Roots',
       imageUrl: '/src/assets/images/product_hypertesb_elixir_1797360491527.jpg',
       indications: [
         'Jedi Jedi Relief',
@@ -153,8 +249,11 @@ export function createInitialSeedState(): LocalDatabaseState {
       ],
       usageGuide:
         'Take 1 shot glass (30ml) diluted with warm water once daily after dinner.',
+      usageGuideYo:
+        'Mu ìwọ̀n 30ml pẹ̀lú omi gbóná lẹ́ẹ̀kan lójúmọ́ lẹ́yìn oúnjẹ alẹ́.',
       sizeLabel: '500ml Bottle',
       stockCount: 31,
+      lowStockThreshold: 6,
       featured: false,
       trending: false,
       active: true,
@@ -165,10 +264,15 @@ export function createInitialSeedState(): LocalDatabaseState {
       id: 'prod-space-cleansing-kit',
       slug: 'sacred-home-cleansing-incense-set',
       name: 'Sacred Home & Shop Cleansing Bundle',
+      nameYo: 'Ètò Ìwẹ̀nùmọ́ Ilé & Ṣọ́ọ̀bù',
       subtitle: 'Complete Space Purification Kit',
+      subtitleYo: 'Àkójọ Tùràrí Àti Omi Ìwẹ̀nùmọ́',
       description:
         'Combines aromatic protective resin, dried botanical leaves, and cleansing wash concentrate for clearing stagnant energy in homes, offices, and shops.',
+      descriptionYo:
+        'Àkójọpọ̀ tùràrí ààbò, ewé gbígbẹ, àti omi ìwẹ̀nùmọ́ fún títún ilé, ọ́fíìsì, tàbí ṣọ́ọ̀bù ṣe.',
       price: 28000,
+      costPrice: 13000,
       category: 'Spiritual Blends',
       imageUrl: '/src/assets/images/product_protection_blend_1797360491131.jpg',
       indications: [
@@ -179,7 +283,8 @@ export function createInitialSeedState(): LocalDatabaseState {
       usageGuide:
         'Follow the enclosed step-by-step morning preparation guide or message our herbalist on WhatsApp for personalised direction.',
       sizeLabel: 'Complete 3-Piece Set',
-      stockCount: 14,
+      stockCount: 4,
+      lowStockThreshold: 5,
       featured: false,
       trending: false,
       active: true,
@@ -310,6 +415,14 @@ export function createInitialSeedState(): LocalDatabaseState {
       total: 53500,
       paymentMethod: 'whatsapp_confirm',
       status: 'Dispatched',
+      waybillNumber: 'GIGL-OGB-99412',
+      courierName: 'GIG Logistics Express',
+      estimatedDeliveryEta: '24 hours',
+      statusHistory: [
+        { status: 'Pending', timestamp: dayAgo(2), note: 'Order logged from storefront.' },
+        { status: 'Confirmed', timestamp: dayAgo(2), note: 'Payment verified & bottle sealed.' },
+        { status: 'Dispatched', timestamp: dayAgo(1), note: 'Handed to GIG Logistics Express (GIGL-OGB-99412).' },
+      ],
       notes: 'Call on arrival at gate.',
       source: 'web',
       createdAt: dayAgo(2),
@@ -346,6 +459,11 @@ export function createInitialSeedState(): LocalDatabaseState {
       total: 45000,
       paymentMethod: 'bank_transfer',
       status: 'Confirmed',
+      estimatedDeliveryEta: '2–5 business days',
+      statusHistory: [
+        { status: 'Pending', timestamp: dayAgo(1), note: 'Order placed via Android app.' },
+        { status: 'Confirmed', timestamp: dayAgo(0), note: 'Bank transfer verified; scheduled for Abuja dispatch.' },
+      ],
       source: 'android',
       createdAt: dayAgo(1),
       updatedAt: dayAgo(0),
@@ -373,6 +491,15 @@ export function createInitialSeedState(): LocalDatabaseState {
       total: 26500,
       paymentMethod: 'whatsapp_confirm',
       status: 'Delivered',
+      waybillNumber: 'SW-IBD-4102',
+      courierName: 'Ogbomoso-Ibadan Express Rider',
+      estimatedDeliveryEta: '1–2 business days',
+      statusHistory: [
+        { status: 'Pending', timestamp: dayAgo(4) },
+        { status: 'Confirmed', timestamp: dayAgo(4) },
+        { status: 'Dispatched', timestamp: dayAgo(3) },
+        { status: 'Delivered', timestamp: dayAgo(3), note: 'Signed by recipient at Ring Road.' },
+      ],
       source: 'web',
       createdAt: dayAgo(4),
       updatedAt: dayAgo(3),
@@ -408,6 +535,13 @@ export function createInitialSeedState(): LocalDatabaseState {
       total: 43000,
       paymentMethod: 'bank_transfer',
       status: 'Delivered',
+      courierName: 'DHL Domestic Express',
+      statusHistory: [
+        { status: 'Pending', timestamp: dayAgo(5) },
+        { status: 'Confirmed', timestamp: dayAgo(5) },
+        { status: 'Dispatched', timestamp: dayAgo(4) },
+        { status: 'Delivered', timestamp: dayAgo(4) },
+      ],
       source: 'web',
       createdAt: dayAgo(5),
       updatedAt: dayAgo(4),
@@ -435,6 +569,12 @@ export function createInitialSeedState(): LocalDatabaseState {
       total: 30500,
       paymentMethod: 'pay_on_delivery',
       status: 'Delivered',
+      statusHistory: [
+        { status: 'Pending', timestamp: dayAgo(6) },
+        { status: 'Confirmed', timestamp: dayAgo(6) },
+        { status: 'Dispatched', timestamp: dayAgo(5) },
+        { status: 'Delivered', timestamp: dayAgo(5) },
+      ],
       source: 'android',
       createdAt: dayAgo(6),
       updatedAt: dayAgo(5),
@@ -515,9 +655,34 @@ export function createInitialSeedState(): LocalDatabaseState {
     },
   ];
 
+  const inventoryLogs: InventoryLog[] = [
+    {
+      id: 'inv-seed-1',
+      productId: 'prod-hypertesb',
+      productName: 'HypertesB',
+      delta: 20,
+      previousStock: 24,
+      newStock: 44,
+      reason: 'restock',
+      note: 'Fresh Masifa herbal apothecary bottling batch',
+      createdAt: dayAgo(3),
+    },
+    {
+      id: 'inv-seed-2',
+      productId: 'prod-hypertesb',
+      productName: 'HypertesB',
+      delta: -2,
+      previousStock: 44,
+      newStock: 42,
+      reason: 'order_confirmed',
+      note: 'Order ST-482910 confirmed',
+      createdAt: dayAgo(2),
+    },
+  ];
+
   const analyticsEvents: AnalyticsEvent[] = [];
   for (let d = 6; d >= 0; d--) {
-    const viewsCount = 14 + ((6 - d) * 4);
+    const viewsCount = 14 + (6 - d) * 4;
     for (let i = 0; i < viewsCount; i++) {
       analyticsEvents.push({
         id: `ev-pv-${d}-${i}`,
@@ -564,6 +729,7 @@ export function createInitialSeedState(): LocalDatabaseState {
   };
 
   return {
+    categories,
     products,
     deliveryZones,
     orders,
@@ -571,6 +737,8 @@ export function createInitialSeedState(): LocalDatabaseState {
     faqs,
     gallery,
     reviews,
+    inventoryLogs,
+    pushSubscriptions: [],
     analyticsEvents,
     settings,
     adminCredential: null,

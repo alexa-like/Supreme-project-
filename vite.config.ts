@@ -12,7 +12,13 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'sw-push.js',
+        ],
         manifest: {
           id: '/',
           name: 'Supreme Talented Spiritual Home',
@@ -45,8 +51,16 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['/sw-push.js'],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/uploads\//,
+            /^\/sitemap\.xml$/,
+            /^\/robots\.txt$/,
+            /^\/\.well-known\//,
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -63,7 +77,7 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /^\/api\/(products|settings|delivery-zones|faqs|gallery)$/i,
+              urlPattern: /^\/api\/(storefront|products|settings|delivery-zones|faqs|gallery)$/i,
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'storefront-api-cache',

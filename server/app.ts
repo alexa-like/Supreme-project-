@@ -4,14 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   ConsultationStatus,
+  InventoryLog,
   OrderItem,
   OrderStatus,
-  ProductCategory,
 } from '../src/types/domain';
 import {
   computeAnalyticsSummary,
+  computeCustomerCrm,
   computeProductRatingStats,
   isValidPhoneInput,
+  normalizePhoneDigits,
+  sanitizeProductForPublic,
   sanitizeSlug,
 } from '../src/utils/commerce';
 import {
@@ -21,14 +24,8 @@ import {
   verifyPlainEnvPassword,
   verifySessionToken,
 } from './auth';
+import { broadcastPush, getPushConfig, sendOrderStatusPush } from './push';
 import { isSupabaseConfigured, store, UPLOADS_DIR } from './store';
-
-const VALID_CATEGORIES: ProductCategory[] = [
-  'Healing',
-  'Protection',
-  'Cleansing',
-  'Spiritual Blends',
-];
 
 const VALID_ORDER_STATUSES: OrderStatus[] = [
   'Pending',
@@ -44,6 +41,27 @@ const VALID_CONSULTATION_STATUSES: ConsultationStatus[] = [
   'Scheduled',
   'Completed',
 ];
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function resolveSiteBaseUrl(req: Request): string {
+  const configured = process.env.APP_URL?.trim();
+  if (configured && configured !== 'MY_APP_URL') {
+    return configured.replace(/\/+$/, '');
+  }
+  const host = req.get('host');
+  if (host) {
+    return `${req.protocol}://${host}`;
+  }
+  return 'http://localhost:3000';
+}
 
 function isSafeMediaUrl(url: string): boolean {
   const trimmed = url.trim();
@@ -96,33 +114,106 @@ export function createExpressApp() {
     res.sendFile(target);
   });
 
+  // Dynamic SEO Sitemap & Robots.txt
+  app.get('/sitemap.xml', async (req, res) => {
+    try {
+      const baseUrl = resolveSiteBaseUrl(req);
+      const products = await store.getProducts(false);
+      const nowIso = new Date().toISOString().slice(0, 10);
+
+      const urlEntries = [
+        `<url><loc>${escapeXml(baseUrl)}/</loc><lastmod>${nowIso}</lastmod><changefreq>daily</changefreq><priority>1.0</priority></url>`,
+        ...products.map(
+          (p) =>
+            `<url><loc>${escapeXml(`${baseUrl}/?product=${encodeURIComponent(p.slug)}`)}</loc><lastmod>${escapeXml(
+              (p.updatedAt || nowIso).slice(0, 10)
+            )}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`
+        ),
+      ].join('');
+
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.send(
+        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urlEntries}</urlset>`
+      );
+    } catch {
+      res.status(500).send('Failed to generate sitemap');
+    }
+  });
+
+  app.get('/robots.txt', (req, res) => {
+    const baseUrl = resolveSiteBaseUrl(req);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.send(
+      [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /api/admin/',
+        `Sitemap: ${baseUrl}/sitemap.xml`,
+      ].join('\n')
+    );
+  });
+
+  // Android App Links verification endpoint
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const packageName =
+      process.env.ANDROID_PACKAGE_ID?.trim() || 'com.supremetalented.spiritualhome';
+    const rawSha = process.env.ANDROID_APP_SHA256?.trim() || '';
+    const fingerprints = rawSha
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    res.setHeader('Content-Type', 'application/json');
+    res.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: packageName,
+          sha256_cert_fingerprints:
+            fingerprints.length > 0
+              ? fingerprints
+              : ['REPLACE_WITH_PLAY_STORE_APP_SIGNING_SHA256'],
+        },
+      },
+    ]);
+  });
+
   // Health & system capability check
   app.get('/api/health', async (_req, res) => {
+    const pushConfig = getPushConfig();
     res.json({
       ok: true,
       storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
+      webPushConfigured: pushConfig.webPushConfigured,
+      fcmConfigured: pushConfig.fcmConfigured,
       timestamp: new Date().toISOString(),
     });
   });
 
-  // Public Storefront bootstrap payload
+  // Public Storefront bootstrap payload (strips admin-only costPrice!)
   app.get('/api/storefront', async (_req, res) => {
     try {
-      const [settings, products, deliveryZones, faqs, gallery, reviews] = await Promise.all([
-        store.getSettings(),
-        store.getProducts(false),
-        store.getDeliveryZones(),
-        store.getFaqs(),
-        store.getGallery(),
-        store.getReviews(),
-      ]);
+      const [settings, categories, products, deliveryZones, faqs, gallery, reviews] =
+        await Promise.all([
+          store.getSettings(),
+          store.getCategories(false),
+          store.getProducts(false),
+          store.getDeliveryZones(),
+          store.getFaqs(),
+          store.getGallery(),
+          store.getReviews(),
+        ]);
+      const pushConfig = getPushConfig();
       res.json({
         settings,
-        products,
+        categories,
+        products: products.map(sanitizeProductForPublic),
         deliveryZones: deliveryZones.filter((z) => z.active),
         faqs: faqs.filter((f) => f.active),
         gallery,
         reviews,
+        vapidPublicKey: pushConfig.vapidPublicKey ?? undefined,
         storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
       });
     } catch (err) {
@@ -134,8 +225,9 @@ export function createExpressApp() {
   // Dedicated Mobile App (APK / AAB) Live Sync Bootstrap Endpoint
   app.get('/api/mobile/bootstrap', async (_req, res) => {
     try {
-      const [settings, products, deliveryZones, faqs, reviews] = await Promise.all([
+      const [settings, categories, products, deliveryZones, faqs, reviews] = await Promise.all([
         store.getSettings(),
+        store.getCategories(false),
         store.getProducts(false),
         store.getDeliveryZones(),
         store.getFaqs(),
@@ -147,8 +239,9 @@ export function createExpressApp() {
         syncTimestamp: new Date().toISOString(),
         whatsappNumber: settings.whatsappNumber,
         announcement: settings.announcementText,
-        categories: VALID_CATEGORIES,
-        products,
+        categories: categories.map((c) => c.name),
+        categoryItems: categories,
+        products: products.map(sanitizeProductForPublic),
         deliveryZones: deliveryZones.filter((z) => z.active),
         faqs: faqs.filter((f) => f.active),
         reviews,
@@ -162,7 +255,7 @@ export function createExpressApp() {
   app.get('/api/products', async (_req, res) => {
     try {
       const products = await store.getProducts(false);
-      res.json(products);
+      res.json(products.map(sanitizeProductForPublic));
     } catch {
       res.status(500).json({ error: 'Failed to fetch products.' });
     }
@@ -175,7 +268,7 @@ export function createExpressApp() {
         res.status(404).json({ error: 'Product not found.' });
         return;
       }
-      res.json(product);
+      res.json(sanitizeProductForPublic(product));
     } catch {
       res.status(500).json({ error: 'Failed to fetch product.' });
     }
@@ -328,6 +421,7 @@ export function createExpressApp() {
         total: subtotal + zone.fee,
         paymentMethod,
         status: 'Pending',
+        estimatedDeliveryEta: zone.eta,
         notes,
         source,
       });
@@ -357,7 +451,6 @@ export function createExpressApp() {
         res.status(404).json({ error: 'No order found matching that tracking code.' });
         return;
       }
-      // Return safe tracking summary without exposing full personal email
       res.json({
         trackingCode: order.trackingCode,
         customerName: order.customerName,
@@ -367,12 +460,143 @@ export function createExpressApp() {
         deliveryFee: order.deliveryFee,
         total: order.total,
         status: order.status,
+        waybillNumber: order.waybillNumber,
+        courierName: order.courierName,
+        estimatedDeliveryEta: order.estimatedDeliveryEta,
+        statusHistory: order.statusHistory,
         paymentMethod: order.paymentMethod,
         createdAt: order.createdAt,
         updatedAt: order.updatedAt,
       });
     } catch {
       res.status(500).json({ error: 'Failed to track order.' });
+    }
+  });
+
+  // Returning Customer Order Lookup (verified via phone + one valid tracking code on file)
+  app.post('/api/orders/lookup', async (req, res) => {
+    try {
+      const phone = String(req.body?.phone ?? '').trim();
+      const trackingCode = String(req.body?.trackingCode ?? '').trim().toUpperCase();
+
+      if (!isValidPhoneInput(phone)) {
+        res.status(400).json({ error: 'Enter a valid WhatsApp or phone number.' });
+        return;
+      }
+      if (trackingCode.length < 4) {
+        res.status(400).json({ error: 'Enter one of your previous tracking codes (e.g. ST-482910).' });
+        return;
+      }
+
+      const verifiedOrder = await store.findOrderByTrackingCode(trackingCode);
+      if (
+        !verifiedOrder ||
+        normalizePhoneDigits(verifiedOrder.customerPhone) !== normalizePhoneDigits(phone)
+      ) {
+        res.status(404).json({
+          error: 'Phone number and tracking code did not match an order on file.',
+        });
+        return;
+      }
+
+      const allForPhone = await store.findOrdersByPhone(phone);
+      const safeOrders = allForPhone.map((o) => ({
+        trackingCode: o.trackingCode,
+        customerName: o.customerName,
+        deliveryZoneId: o.deliveryZoneId,
+        deliveryZoneName: o.deliveryZoneName,
+        items: o.items,
+        subtotal: o.subtotal,
+        deliveryFee: o.deliveryFee,
+        total: o.total,
+        status: o.status,
+        waybillNumber: o.waybillNumber,
+        courierName: o.courierName,
+        estimatedDeliveryEta: o.estimatedDeliveryEta,
+        statusHistory: o.statusHistory,
+        paymentMethod: o.paymentMethod,
+        createdAt: o.createdAt,
+        updatedAt: o.updatedAt,
+      }));
+
+      res.json({
+        customerName: verifiedOrder.customerName,
+        orders: safeOrders,
+      });
+    } catch {
+      res.status(500).json({ error: 'Could not verify customer orders right now.' });
+    }
+  });
+
+  // Web Push & Capacitor FCM Token Registration
+  app.get('/api/push/vapid-public-key', (_req, res) => {
+    const cfg = getPushConfig();
+    res.json({
+      vapidPublicKey: cfg.vapidPublicKey,
+      webPushConfigured: cfg.webPushConfigured,
+      fcmConfigured: cfg.fcmConfigured,
+    });
+  });
+
+  app.post('/api/push/subscribe', async (req, res) => {
+    try {
+      const sub = req.body?.subscription;
+      const trackingCode = req.body?.trackingCode
+        ? String(req.body.trackingCode).trim().toUpperCase()
+        : undefined;
+      const customerPhone = req.body?.customerPhone
+        ? String(req.body.customerPhone).trim()
+        : undefined;
+
+      if (!sub || typeof sub.endpoint !== 'string' || !sub.keys?.p256dh || !sub.keys?.auth) {
+        res.status(400).json({ error: 'Invalid Web Push subscription payload.' });
+        return;
+      }
+
+      const saved = await store.upsertPushSubscription({
+        kind: 'web',
+        endpoint: String(sub.endpoint),
+        keys: {
+          p256dh: String(sub.keys.p256dh),
+          auth: String(sub.keys.auth),
+        },
+        trackingCode,
+        customerPhone,
+        platform: 'web',
+      });
+
+      res.status(201).json({ ok: true, id: saved.id });
+    } catch {
+      res.status(500).json({ error: 'Failed to save push subscription.' });
+    }
+  });
+
+  app.post('/api/mobile/push-token', async (req, res) => {
+    try {
+      const token = String(req.body?.token ?? '').trim();
+      const trackingCode = req.body?.trackingCode
+        ? String(req.body.trackingCode).trim().toUpperCase()
+        : undefined;
+      const customerPhone = req.body?.customerPhone
+        ? String(req.body.customerPhone).trim()
+        : undefined;
+
+      if (token.length < 10) {
+        res.status(400).json({ error: 'Invalid FCM registration token.' });
+        return;
+      }
+
+      const saved = await store.upsertPushSubscription({
+        kind: 'fcm',
+        fcmToken: token,
+        trackingCode,
+        customerPhone,
+        platform: 'android',
+      });
+
+      res.status(201).json({ ok: true, id: saved.id });
+    } catch {
+      res.status(500).json({ error: 'Failed to register mobile push token.' });
     }
   });
 
@@ -398,9 +622,11 @@ export function createExpressApp() {
         return;
       }
 
+      const categories = await store.getCategories(true);
+      const validCategoryNames = new Set(categories.map((c) => c.name));
       const safeCategory =
-        category === 'General Wellness' || VALID_CATEGORIES.includes(category as ProductCategory)
-          ? (category as ProductCategory | 'General Wellness')
+        category === 'General Wellness' || validCategoryNames.has(category)
+          ? category
           : 'General Wellness';
 
       const created = await store.createConsultation({
@@ -544,21 +770,8 @@ export function createExpressApp() {
   // ==========================================
   app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
     try {
-      const [products, orders, consultations, deliveryZones, faqs, gallery, reviews, settings, events] =
-        await Promise.all([
-          store.getProducts(true),
-          store.getOrders(),
-          store.getConsultations(),
-          store.getDeliveryZones(),
-          store.getFaqs(),
-          store.getGallery(),
-          store.getReviews(),
-          store.getSettings(),
-          store.getAnalyticsEvents(),
-        ]);
-
-      const analytics = computeAnalyticsSummary(events, orders, products, consultations, reviews);
-      res.json({
+      const [
+        categories,
         products,
         orders,
         consultations,
@@ -566,12 +779,130 @@ export function createExpressApp() {
         faqs,
         gallery,
         reviews,
+        inventoryLogs,
+        pushSubscriptions,
+        settings,
+        events,
+      ] = await Promise.all([
+        store.getCategories(true),
+        store.getProducts(true),
+        store.getOrders(),
+        store.getConsultations(),
+        store.getDeliveryZones(),
+        store.getFaqs(),
+        store.getGallery(),
+        store.getReviews(),
+        store.getInventoryLogs(60),
+        store.getPushSubscriptions(),
+        store.getSettings(),
+        store.getAnalyticsEvents(),
+      ]);
+
+      const analytics = computeAnalyticsSummary(
+        events,
+        orders,
+        products,
+        consultations,
+        reviews,
+        new Date(),
+        categories
+      );
+      const customers = computeCustomerCrm(orders, consultations);
+      const pushConfig = getPushConfig();
+
+      res.json({
+        categories,
+        products,
+        orders,
+        consultations,
+        deliveryZones,
+        faqs,
+        gallery,
+        reviews,
+        inventoryLogs,
+        customers,
         settings,
         analytics,
+        pushStats: {
+          webCount: pushSubscriptions.filter((s) => s.kind === 'web').length,
+          fcmCount: pushSubscriptions.filter((s) => s.kind === 'fcm').length,
+          webPushConfigured: pushConfig.webPushConfigured,
+          fcmConfigured: pushConfig.fcmConfigured,
+          androidShaConfigured: Boolean(process.env.ANDROID_APP_SHA256?.trim()),
+        },
         storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
       });
     } catch {
       res.status(500).json({ error: 'Failed to load admin overview.' });
+    }
+  });
+
+  // Dynamic Categories CRUD
+  app.post('/api/admin/categories', requireAdmin, async (req, res) => {
+    try {
+      const name = String(req.body?.name ?? '').trim();
+      const nameYo = req.body?.nameYo ? String(req.body.nameYo).trim() : undefined;
+      const description = req.body?.description ? String(req.body.description).trim() : undefined;
+      if (name.length < 2) {
+        res.status(400).json({ error: 'Category name must be at least 2 characters.' });
+        return;
+      }
+      const existing = await store.getCategories(true);
+      if (existing.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+        res.status(409).json({ error: 'A category with that name already exists.' });
+        return;
+      }
+      const created = await store.createCategory({
+        slug: sanitizeSlug(name),
+        name,
+        nameYo,
+        description,
+        active: req.body?.active !== false,
+      });
+      res.status(201).json(created);
+    } catch {
+      res.status(500).json({ error: 'Failed to create category.' });
+    }
+  });
+
+  app.patch('/api/admin/categories/:id', requireAdmin, async (req, res) => {
+    try {
+      const patch: Record<string, unknown> = {};
+      if (req.body?.name !== undefined) {
+        const name = String(req.body.name).trim();
+        if (name.length < 2) {
+          res.status(400).json({ error: 'Category name too short.' });
+          return;
+        }
+        patch.name = name;
+        patch.slug = sanitizeSlug(name);
+      }
+      if (req.body?.nameYo !== undefined) patch.nameYo = String(req.body.nameYo).trim();
+      if (req.body?.description !== undefined) patch.description = String(req.body.description).trim();
+      if (req.body?.active !== undefined) patch.active = Boolean(req.body.active);
+      if (req.body?.sortOrder !== undefined) patch.sortOrder = Number(req.body.sortOrder);
+
+      const updated = await store.updateCategory(req.params.id, patch);
+      if (!updated) {
+        res.status(404).json({ error: 'Category not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch {
+      res.status(500).json({ error: 'Failed to update category.' });
+    }
+  });
+
+  app.delete('/api/admin/categories/:id', requireAdmin, async (req, res) => {
+    try {
+      const ok = await store.deleteCategory(req.params.id);
+      if (!ok) {
+        res.status(404).json({ error: 'Category not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to delete category.' });
     }
   });
 
@@ -600,14 +931,20 @@ export function createExpressApp() {
     try {
       const b = req.body ?? {};
       const name = String(b.name ?? '').trim();
+      const nameYo = b.nameYo ? String(b.nameYo).trim() : undefined;
       const subtitle = b.subtitle ? String(b.subtitle).trim() : undefined;
+      const subtitleYo = b.subtitleYo ? String(b.subtitleYo).trim() : undefined;
       const description = String(b.description ?? '').trim();
+      const descriptionYo = b.descriptionYo ? String(b.descriptionYo).trim() : undefined;
       const price = Number(b.price);
-      const category = String(b.category ?? 'Healing') as ProductCategory;
+      const costPrice = b.costPrice !== undefined && b.costPrice !== '' ? Math.max(0, Number(b.costPrice)) : 0;
+      const category = String(b.category ?? 'Healing').trim();
       const imageUrl = String(b.imageUrl ?? '/src/assets/images/product_hypertesb_elixir_1797360491527.jpg').trim();
       const sizeLabel = String(b.sizeLabel ?? 'Standard').trim() || 'Standard';
       const usageGuide = String(b.usageGuide ?? '').trim();
+      const usageGuideYo = b.usageGuideYo ? String(b.usageGuideYo).trim() : undefined;
       const stockCount = Math.max(0, Math.floor(Number(b.stockCount ?? 20)));
+      const lowStockThreshold = Math.max(0, Math.floor(Number(b.lowStockThreshold ?? 5)));
       const indications = Array.isArray(b.indications)
         ? b.indications.map((s: unknown) => String(s).trim()).filter(Boolean)
         : String(b.indications ?? '')
@@ -623,8 +960,11 @@ export function createExpressApp() {
         res.status(400).json({ error: 'Enter a valid price in Naira.' });
         return;
       }
-      if (!VALID_CATEGORIES.includes(category)) {
-        res.status(400).json({ error: 'Select a valid product category.' });
+
+      const categories = await store.getCategories(true);
+      const validNames = new Set(categories.map((c) => c.name));
+      if (!validNames.has(category)) {
+        res.status(400).json({ error: 'Select an existing category or add it first.' });
         return;
       }
       if (!isSafeMediaUrl(imageUrl)) {
@@ -635,15 +975,21 @@ export function createExpressApp() {
       const created = await store.createProduct({
         slug: `${sanitizeSlug(name)}-${crypto.randomInt(100, 999)}`,
         name,
+        nameYo,
         subtitle,
+        subtitleYo,
         description: description || 'Traditional Nigerian herbal wellness formulation.',
+        descriptionYo,
         price,
+        costPrice,
         category,
         imageUrl,
         indications,
         usageGuide: usageGuide || 'Use as directed on packaging or message WhatsApp for guidance.',
+        usageGuideYo,
         sizeLabel,
         stockCount,
+        lowStockThreshold,
         featured: Boolean(b.featured),
         trending: Boolean(b.trending),
         active: b.active !== false,
@@ -660,8 +1006,11 @@ export function createExpressApp() {
       const b = req.body ?? {};
       const patch: Record<string, unknown> = {};
       if (b.name !== undefined) patch.name = String(b.name).trim();
+      if (b.nameYo !== undefined) patch.nameYo = String(b.nameYo).trim();
       if (b.subtitle !== undefined) patch.subtitle = String(b.subtitle).trim();
+      if (b.subtitleYo !== undefined) patch.subtitleYo = String(b.subtitleYo).trim();
       if (b.description !== undefined) patch.description = String(b.description).trim();
+      if (b.descriptionYo !== undefined) patch.descriptionYo = String(b.descriptionYo).trim();
       if (b.price !== undefined) {
         const price = Number(b.price);
         if (!Number.isFinite(price) || price <= 0) {
@@ -670,12 +1019,17 @@ export function createExpressApp() {
         }
         patch.price = price;
       }
+      if (b.costPrice !== undefined) {
+        patch.costPrice = Math.max(0, Number(b.costPrice));
+      }
       if (b.category !== undefined) {
-        if (!VALID_CATEGORIES.includes(b.category)) {
+        const categories = await store.getCategories(true);
+        const validNames = new Set(categories.map((c) => c.name));
+        if (!validNames.has(String(b.category))) {
           res.status(400).json({ error: 'Invalid category.' });
           return;
         }
-        patch.category = b.category;
+        patch.category = String(b.category);
       }
       if (b.imageUrl !== undefined) {
         if (!isSafeMediaUrl(String(b.imageUrl))) {
@@ -686,7 +1040,11 @@ export function createExpressApp() {
       }
       if (b.sizeLabel !== undefined) patch.sizeLabel = String(b.sizeLabel).trim();
       if (b.usageGuide !== undefined) patch.usageGuide = String(b.usageGuide).trim();
+      if (b.usageGuideYo !== undefined) patch.usageGuideYo = String(b.usageGuideYo).trim();
       if (b.stockCount !== undefined) patch.stockCount = Math.max(0, Math.floor(Number(b.stockCount)));
+      if (b.lowStockThreshold !== undefined) {
+        patch.lowStockThreshold = Math.max(0, Math.floor(Number(b.lowStockThreshold)));
+      }
       if (b.featured !== undefined) patch.featured = Boolean(b.featured);
       if (b.trending !== undefined) patch.trending = Boolean(b.trending);
       if (b.active !== undefined) patch.active = Boolean(b.active);
@@ -710,6 +1068,37 @@ export function createExpressApp() {
     }
   });
 
+  app.post('/api/admin/products/:id/stock', requireAdmin, async (req, res) => {
+    try {
+      const delta = Math.round(Number(req.body?.delta ?? 0));
+      const reasonRaw = String(req.body?.reason ?? 'restock');
+      const reason: InventoryLog['reason'] =
+        reasonRaw === 'order_confirmed' || reasonRaw === 'manual_adjustment'
+          ? reasonRaw
+          : 'restock';
+      const note = req.body?.note ? String(req.body.note).trim().slice(0, 200) : undefined;
+      if (!Number.isFinite(delta) || delta === 0) {
+        res.status(400).json({ error: 'Provide a non-zero stock quantity change.' });
+        return;
+      }
+      const actorEmail = (req as Request & { adminEmail?: string }).adminEmail;
+      const result = await store.adjustProductStock({
+        productId: req.params.id,
+        delta,
+        reason,
+        note,
+        actorEmail,
+      });
+      if (!result) {
+        res.status(404).json({ error: 'Product not found.' });
+        return;
+      }
+      res.json(result);
+    } catch {
+      res.status(500).json({ error: 'Failed to adjust stock.' });
+    }
+  });
+
   app.delete('/api/admin/products/:id', requireAdmin, async (req, res) => {
     try {
       const ok = await store.deleteProduct(req.params.id);
@@ -725,19 +1114,60 @@ export function createExpressApp() {
 
   app.patch('/api/admin/orders/:id', requireAdmin, async (req, res) => {
     try {
-      const status = String(req.body?.status ?? '') as OrderStatus;
-      if (!VALID_ORDER_STATUSES.includes(status)) {
+      const b = req.body ?? {};
+      const status = b.status !== undefined ? (String(b.status) as OrderStatus) : undefined;
+      if (status !== undefined && !VALID_ORDER_STATUSES.includes(status)) {
         res.status(400).json({ error: 'Invalid order status.' });
         return;
       }
-      const updated = await store.updateOrderStatus(req.params.id, status);
-      if (!updated) {
+
+      const actorEmail = (req as Request & { adminEmail?: string }).adminEmail;
+      const result = await store.updateOrderDetails(req.params.id, {
+        status,
+        waybillNumber: b.waybillNumber !== undefined ? String(b.waybillNumber).trim() : undefined,
+        courierName: b.courierName !== undefined ? String(b.courierName).trim() : undefined,
+        estimatedDeliveryEta:
+          b.estimatedDeliveryEta !== undefined ? String(b.estimatedDeliveryEta).trim() : undefined,
+        note: b.note ? String(b.note).trim().slice(0, 240) : undefined,
+        actorEmail,
+      });
+      if (!result) {
         res.status(404).json({ error: 'Order not found.' });
         return;
       }
-      res.json(updated);
+
+      if (result.statusChanged) {
+        const subs = await store.getPushSubscriptions();
+        await sendOrderStatusPush(subs, {
+          trackingCode: result.order.trackingCode,
+          customerPhone: result.order.customerPhone,
+          status: result.order.status,
+          waybillNumber: result.order.waybillNumber,
+        }).catch(() => undefined);
+      }
+
+      res.json(result.order);
     } catch {
       res.status(500).json({ error: 'Failed to update order.' });
+    }
+  });
+
+  app.post('/api/admin/push/broadcast', requireAdmin, async (req, res) => {
+    try {
+      const title = String(req.body?.title ?? '').trim();
+      const body = String(req.body?.body ?? '').trim();
+      const url = req.body?.url ? String(req.body.url).trim() : '/#catalog';
+
+      if (title.length < 3 || body.length < 5) {
+        res.status(400).json({ error: 'Notification title and message body are required.' });
+        return;
+      }
+
+      const subs = await store.getPushSubscriptions();
+      const result = await broadcastPush(subs, { title, body, url });
+      res.json({ ok: true, totalSubscribers: subs.length, ...result });
+    } catch {
+      res.status(500).json({ error: 'Failed to send broadcast notification.' });
     }
   });
 

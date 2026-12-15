@@ -1,8 +1,17 @@
-export type ProductCategory =
-  | 'Healing'
-  | 'Protection'
-  | 'Cleansing'
-  | 'Spiritual Blends';
+export type LanguageCode = 'en' | 'yo';
+
+export type ProductCategory = string;
+
+export interface CategoryItem {
+  id: string;
+  slug: string;
+  name: string;
+  nameYo?: string;
+  description?: string;
+  sortOrder: number;
+  active: boolean;
+  createdAt: string;
+}
 
 export type OrderStatus =
   | 'Pending'
@@ -21,15 +30,21 @@ export interface Product {
   id: string;
   slug: string;
   name: string;
+  nameYo?: string;
   subtitle?: string;
+  subtitleYo?: string;
   description: string;
+  descriptionYo?: string;
   price: number;
+  costPrice?: number; // Admin-only wholesale/unit production cost (stripped from public storefront APIs)
   category: ProductCategory;
   imageUrl: string;
   indications: string[];
   usageGuide: string;
+  usageGuideYo?: string;
   sizeLabel: string;
   stockCount: number;
+  lowStockThreshold?: number;
   featured: boolean;
   trending: boolean;
   active: boolean;
@@ -55,6 +70,12 @@ export interface OrderItem {
   sizeLabel: string;
 }
 
+export interface OrderStatusHistoryEntry {
+  status: OrderStatus;
+  timestamp: string;
+  note?: string;
+}
+
 export interface Order {
   id: string;
   trackingCode: string;
@@ -70,6 +91,10 @@ export interface Order {
   total: number;
   paymentMethod: 'whatsapp_confirm' | 'bank_transfer' | 'pay_on_delivery';
   status: OrderStatus;
+  waybillNumber?: string;
+  courierName?: string;
+  estimatedDeliveryEta?: string;
+  statusHistory?: OrderStatusHistoryEntry[];
   notes?: string;
   source: 'web' | 'android';
   createdAt: string;
@@ -101,6 +126,34 @@ export interface GalleryItem {
   caption: string;
   mediaType: 'photo' | 'video';
   mediaUrl: string;
+  createdAt: string;
+}
+
+export interface InventoryLog {
+  id: string;
+  productId: string;
+  productName: string;
+  delta: number;
+  previousStock: number;
+  newStock: number;
+  reason: 'restock' | 'order_confirmed' | 'manual_adjustment';
+  note?: string;
+  actorEmail?: string;
+  createdAt: string;
+}
+
+export interface PushSubscriptionRecord {
+  id: string;
+  kind: 'web' | 'fcm';
+  trackingCode?: string;
+  customerPhone?: string;
+  endpoint?: string;
+  keys?: {
+    p256dh: string;
+    auth: string;
+  };
+  fcmToken?: string;
+  platform: 'web' | 'android';
   createdAt: string;
 }
 
@@ -148,8 +201,26 @@ export interface ProductRatingSummary {
   reviewCount: number;
 }
 
+export interface CustomerCrmRecord {
+  key: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  totalOrders: number;
+  completedOrders: number;
+  lifetimeSpend: number;
+  lastOrderAt: string;
+  lastTrackingCode?: string;
+  consultationCount: number;
+  preferredZoneName?: string;
+}
+
 export interface AnalyticsSummary {
   totalRevenue: number;
+  totalCogs: number;
+  totalProfit: number;
+  profitMarginPercent: number;
+  lowStockCount: number;
   totalOrders: number;
   pendingOrders: number;
   totalConsultations: number;
@@ -159,17 +230,25 @@ export interface AnalyticsSummary {
   productViews: number;
   whatsappClicks: number;
   conversionRate: number;
-  revenueByCategory: Array<{ category: ProductCategory; revenue: number; units: number }>;
+  revenueByCategory: Array<{
+    category: string;
+    revenue: number;
+    cost: number;
+    profit: number;
+    units: number;
+  }>;
   dailyTraffic: Array<{ date: string; views: number; orders: number }>;
   dailySales: Array<{ date: string; label: string; sales: number; orders: number; views: number }>;
 }
 
 export interface StorefrontPayload {
   settings: StoreSettings;
+  categories: CategoryItem[];
   products: Product[];
   deliveryZones: DeliveryZone[];
   faqs: FaqItem[];
   gallery: GalleryItem[];
   reviews: ProductReview[];
+  vapidPublicKey?: string;
   storageMode: 'supabase' | 'local';
 }

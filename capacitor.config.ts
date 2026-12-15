@@ -10,6 +10,17 @@ const config = {
         },
       }
     : {}),
+  plugins: {
+    SplashScreen: {
+      launchShowDuration: 1800,
+      backgroundColor: '#143326',
+      androidScaleType: 'CENTER_CROP',
+      showSpinner: false,
+    },
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert'],
+    },
+  },
   android: {
     allowMixedContent: false,
     backgroundColor: '#143326',

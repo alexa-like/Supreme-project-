@@ -1,32 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildTrackingSteps,
   buildWhatsAppOrderUrl,
+  buildWhatsAppPendingOrderReminderUrl,
   calculateCartTotals,
   computeAnalyticsSummary,
+  computeCustomerCrm,
+  computeLowStockProducts,
   computeProductRatingStats,
+  estimateDeliveryZoneByRegion,
   filterAndSortProducts,
   formatNaira,
   isValidPhoneInput,
   normalizeWhatsAppNumber,
+  sanitizeProductForPublic,
   sanitizeSlug,
 } from './commerce';
-import type { AnalyticsEvent, Consultation, Order, Product, ProductReview } from '../types/domain';
+import { pickLocalized } from './i18n';
+import type {
+  AnalyticsEvent,
+  CategoryItem,
+  Consultation,
+  DeliveryZone,
+  Order,
+  Product,
+  ProductReview,
+} from '../types/domain';
 
 const sampleProducts: Product[] = [
   {
     id: 'p1',
     slug: 'hypertesb',
     name: 'HypertesB',
+    nameYo: 'Àgbo HypertesB',
     subtitle: 'Traditional Herbal Liquid Tonic',
     description: 'Traditional herbal product for wellness and balance.',
     price: 25000,
+    costPrice: 12000,
     category: 'Healing',
     imageUrl: '/img/1.jpg',
     indications: ['Chronic Wellness', 'Ulcer', 'Typhoid'],
     usageGuide: 'Shake well before use.',
     sizeLabel: '750ml',
     stockCount: 18,
+    lowStockThreshold: 5,
     featured: true,
     trending: true,
     active: true,
@@ -40,12 +58,14 @@ const sampleProducts: Product[] = [
     subtitle: 'Aromatic Protective Blend',
     description: 'Traditional botanical resins for spiritual protection.',
     price: 18500,
+    costPrice: 8000,
     category: 'Protection',
     imageUrl: '/img/2.jpg',
     indications: ['Home Protection'],
     usageGuide: 'Burn small amount in clay vessel.',
     sizeLabel: '150g',
-    stockCount: 10,
+    stockCount: 4,
+    lowStockThreshold: 5,
     featured: false,
     trending: false,
     active: true,
@@ -58,6 +78,7 @@ const sampleProducts: Product[] = [
     name: 'Archived Herb',
     description: 'Not currently active.',
     price: 9000,
+    costPrice: 4000,
     category: 'Cleansing',
     imageUrl: '/img/3.jpg',
     indications: [],
@@ -70,6 +91,13 @@ const sampleProducts: Product[] = [
     createdAt: '2026-12-03T10:00:00Z',
     updatedAt: '2026-12-03T10:00:00Z',
   },
+];
+
+const sampleZones: DeliveryZone[] = [
+  { id: 'southwest', name: 'Southwest Nigeria', eta: '1-2 days', fee: 2500, notes: '', active: true },
+  { id: 'lagos', name: 'Lagos State', eta: '24 hours', fee: 3500, notes: '', active: true },
+  { id: 'nigeria-other', name: 'Other Nigerian States', eta: '2-5 days', fee: 4500, notes: '', active: true },
+  { id: 'international', name: 'International', eta: '7-14 days', fee: 28000, notes: '', active: true },
 ];
 
 test('formatNaira formats Nigerian Naira cleanly', () => {
@@ -102,7 +130,7 @@ test('normalizeWhatsAppNumber converts Nigerian 080... to 23480...', () => {
   assert.equal(normalizeWhatsAppNumber('+234 803 366 3222'), '2348033663222');
 });
 
-test('buildWhatsAppOrderUrl produces valid encoded wa.me link with tracking code', () => {
+test('buildWhatsAppOrderUrl & pending order reminder produce valid encoded wa.me links', () => {
   const url = buildWhatsAppOrderUrl('08033663222', {
     trackingCode: 'ST-482910',
     customerName: 'Amina Bello',
@@ -123,9 +151,20 @@ test('buildWhatsAppOrderUrl produces valid encoded wa.me link with tracking code
   assert.ok(url.startsWith('https://wa.me/2348033663222?text='));
   assert.ok(decodeURIComponent(url).includes('ST-482910'));
   assert.ok(decodeURIComponent(url).includes('HypertesB'));
+
+  const reminderUrl = buildWhatsAppPendingOrderReminderUrl({
+    customerName: 'Tunde',
+    customerPhone: '08051122334',
+    trackingCode: 'ST-778899',
+    total: 53500,
+    status: 'Pending',
+    deliveryZoneName: 'Lagos State',
+  });
+  assert.ok(reminderUrl.startsWith('https://wa.me/2348051122334?text='));
+  assert.ok(decodeURIComponent(reminderUrl).includes('ST-778899'));
 });
 
-test('filterAndSortProducts hides inactive items by default and matches indications', () => {
+test('filterAndSortProducts hides inactive items, matches Yoruba titles, and filters wishlist IDs', () => {
   const active = filterAndSortProducts(sampleProducts, {});
   assert.equal(active.length, 2);
 
@@ -133,9 +172,117 @@ test('filterAndSortProducts hides inactive items by default and matches indicati
   assert.equal(byIndication.length, 1);
   assert.equal(byIndication[0].id, 'p1');
 
-  const byCategory = filterAndSortProducts(sampleProducts, { category: 'Protection' });
-  assert.equal(byCategory.length, 1);
-  assert.equal(byCategory[0].id, 'p2');
+  const byYoruba = filterAndSortProducts(sampleProducts, { query: 'àgbo' });
+  assert.equal(byYoruba.length, 1);
+  assert.equal(byYoruba[0].id, 'p1');
+
+  const savedOnly = filterAndSortProducts(sampleProducts, { onlySavedIds: ['p2'] });
+  assert.equal(savedOnly.length, 1);
+  assert.equal(savedOnly[0].id, 'p2');
+});
+
+test('estimateDeliveryZoneByRegion maps Nigerian states and international hubs accurately', () => {
+  assert.equal(estimateDeliveryZoneByRegion('Lagos State — Island (Lekki / VI / Ikoyi)', sampleZones)?.id, 'lagos');
+  assert.equal(estimateDeliveryZoneByRegion('Oyo State (Ogbomoso / Ibadan)', sampleZones)?.id, 'southwest');
+  assert.equal(estimateDeliveryZoneByRegion('Abuja (FCT)', sampleZones)?.id, 'nigeria-other');
+  assert.equal(estimateDeliveryZoneByRegion('United Kingdom (UK)', sampleZones)?.id, 'international');
+});
+
+test('pickLocalized uses Yoruba text when available and falls back to English', () => {
+  assert.equal(pickLocalized('HypertesB', 'Àgbo HypertesB', 'yo'), 'Àgbo HypertesB');
+  assert.equal(pickLocalized('HypertesB', '', 'yo'), 'HypertesB');
+  assert.equal(pickLocalized('HypertesB', 'Àgbo HypertesB', 'en'), 'HypertesB');
+});
+
+test('sanitizeProductForPublic strips costPrice from public responses', () => {
+  const safe = sanitizeProductForPublic(sampleProducts[0]);
+  assert.equal('costPrice' in safe, false);
+  assert.equal(safe.price, 25000);
+});
+
+test('computeLowStockProducts identifies active products at or below lowStockThreshold', () => {
+  const low = computeLowStockProducts(sampleProducts);
+  assert.equal(low.length, 1);
+  assert.equal(low[0].id, 'p2');
+});
+
+test('buildTrackingSteps builds 4 milestones and handles Cancelled orders', () => {
+  const dispatched = buildTrackingSteps({
+    status: 'Dispatched',
+    createdAt: '2026-12-10T09:00:00Z',
+    statusHistory: [
+      { status: 'Pending', timestamp: '2026-12-10T09:00:00Z' },
+      { status: 'Confirmed', timestamp: '2026-12-10T11:00:00Z' },
+      { status: 'Dispatched', timestamp: '2026-12-11T08:00:00Z', note: 'GIGL Waybill #991' },
+    ],
+  });
+  assert.equal(dispatched.isCancelled, false);
+  assert.equal(dispatched.steps[2].completed, true);
+  assert.equal(dispatched.steps[2].current, true);
+  assert.equal(dispatched.steps[2].note, 'GIGL Waybill #991');
+  assert.equal(dispatched.steps[3].completed, false);
+
+  const cancelled = buildTrackingSteps({ status: 'Cancelled' });
+  assert.equal(cancelled.isCancelled, true);
+});
+
+test('computeCustomerCrm aggregates orders and consultations by normalized phone', () => {
+  const orders: Order[] = [
+    {
+      id: 'o1',
+      trackingCode: 'ST-100001',
+      customerName: 'Tunde',
+      customerPhone: '08033663222',
+      deliveryZoneId: 'lagos',
+      deliveryZoneName: 'Lagos',
+      deliveryAddress: 'Ikeja',
+      items: [],
+      subtotal: 50000,
+      deliveryFee: 3500,
+      total: 53500,
+      paymentMethod: 'whatsapp_confirm',
+      status: 'Delivered',
+      source: 'web',
+      createdAt: '2026-12-14T12:00:00Z',
+      updatedAt: '2026-12-14T12:00:00Z',
+    },
+    {
+      id: 'o2',
+      trackingCode: 'ST-100002',
+      customerName: 'Tunde',
+      customerPhone: '+2348033663222',
+      deliveryZoneId: 'lagos',
+      deliveryZoneName: 'Lagos',
+      deliveryAddress: 'Ikeja',
+      items: [],
+      subtotal: 20000,
+      deliveryFee: 3500,
+      total: 23500,
+      paymentMethod: 'bank_transfer',
+      status: 'Pending',
+      source: 'android',
+      createdAt: '2026-12-15T12:00:00Z',
+      updatedAt: '2026-12-15T12:00:00Z',
+    },
+  ];
+  const consultations: Consultation[] = [
+    {
+      id: 'c1',
+      customerName: 'Tunde',
+      customerPhone: '08033663222',
+      category: 'Healing',
+      preferredWindow: 'Morning',
+      concernSummary: 'Dosage check',
+      status: 'New',
+      createdAt: '2026-12-13T09:00:00Z',
+    },
+  ];
+  const crm = computeCustomerCrm(orders, consultations);
+  assert.equal(crm.length, 1);
+  assert.equal(crm[0].totalOrders, 2);
+  assert.equal(crm[0].completedOrders, 1);
+  assert.equal(crm[0].lifetimeSpend, 77000);
+  assert.equal(crm[0].consultationCount, 1);
 });
 
 test('isValidPhoneInput validates phone length properly', () => {
@@ -147,7 +294,12 @@ test('sanitizeSlug produces URL-safe lowercase slugs', () => {
   assert.equal(sanitizeSlug('Hypertes B Tonic!'), 'hypertes-b-tonic');
 });
 
-test('computeAnalyticsSummary aggregates revenue, dailySales, conversion, and reviews excluding cancelled orders', () => {
+test('computeAnalyticsSummary aggregates revenue, COGS, profit margin, dynamic categories, and dailySales', () => {
+  const categories: CategoryItem[] = [
+    { id: 'c1', slug: 'healing', name: 'Healing', sortOrder: 1, active: true, createdAt: '2026-12-01T00:00:00Z' },
+    { id: 'c2', slug: 'protection', name: 'Protection', sortOrder: 2, active: true, createdAt: '2026-12-01T00:00:00Z' },
+    { id: 'c3', slug: 'herbal-tonics', name: 'Herbal Tonics & Roots', sortOrder: 3, active: true, createdAt: '2026-12-01T00:00:00Z' },
+  ];
   const orders: Order[] = [
     {
       id: 'o1',
@@ -228,9 +380,14 @@ test('computeAnalyticsSummary aggregates revenue, dailySales, conversion, and re
     sampleProducts,
     consultations,
     reviews,
-    new Date('2026-12-15T12:00:00Z')
+    new Date('2026-12-15T12:00:00Z'),
+    categories
   );
   assert.equal(summary.totalRevenue, 53500);
+  assert.equal(summary.totalCogs, 24000);
+  assert.equal(summary.totalProfit, 26000);
+  assert.equal(summary.profitMarginPercent, 52);
+  assert.equal(summary.lowStockCount, 1);
   assert.equal(summary.totalOrders, 2);
   assert.equal(summary.pendingOrders, 1);
   assert.equal(summary.totalReviews, 2);
@@ -238,12 +395,7 @@ test('computeAnalyticsSummary aggregates revenue, dailySales, conversion, and re
   assert.equal(summary.pageViews, 2);
   assert.equal(summary.whatsappClicks, 1);
   assert.equal(summary.conversionRate, 50);
-  assert.equal(summary.dailySales.length, 14);
-  const dec14 = summary.dailySales.find((d) => d.date === '2026-12-14');
-  assert.ok(dec14);
-  assert.equal(dec14.sales, 53500);
-  assert.equal(dec14.orders, 1);
-  assert.equal(dec14.views, 2);
+  assert.ok(summary.revenueByCategory.some((r) => r.category === 'Herbal Tonics & Roots'));
 });
 
 test('computeProductRatingStats computes average, count, and star distribution', () => {

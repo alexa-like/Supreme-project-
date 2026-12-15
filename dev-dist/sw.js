@@ -69,6 +69,7 @@ if (!self.define) {
 }
 define(['./workbox-5d155c7a'], (function (workbox) { 'use strict';
 
+  importScripts("/sw-push.js");
   self.skipWaiting();
   workbox.clientsClaim();
   /**
@@ -81,12 +82,12 @@ define(['./workbox-5d155c7a'], (function (workbox) { 'use strict';
     "revision": "3ca0b8505b4bec776b69afdba2768812"
   }, {
     "url": "index.html",
-    "revision": "0.4co4sdunju8"
+    "revision": "0.nn6r3s70et"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
     allowlist: [/^\/$/],
-    denylist: [/^\/api\//, /^\/uploads\//]
+    denylist: [/^\/api\//, /^\/uploads\//, /^\/sitemap\.xml$/, /^\/robots\.txt$/, /^\/\.well-known\//]
   }));
   workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
     "cacheName": "google-fonts-cache",
@@ -97,7 +98,7 @@ define(['./workbox-5d155c7a'], (function (workbox) { 'use strict';
       statuses: [0, 200]
     })]
   }), 'GET');
-  workbox.registerRoute(/^\/api\/(products|settings|delivery-zones|faqs|gallery)$/i, new workbox.NetworkFirst({
+  workbox.registerRoute(/^\/api\/(storefront|products|settings|delivery-zones|faqs|gallery)$/i, new workbox.NetworkFirst({
     "cacheName": "storefront-api-cache",
     plugins: [new workbox.ExpirationPlugin({
       maxEntries: 20,

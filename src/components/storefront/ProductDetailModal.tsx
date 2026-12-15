@@ -1,17 +1,32 @@
-import { Leaf, MessageCircle, Minus, Plus, ShoppingBag, Star, X } from 'lucide-react';
+import {
+  Bookmark,
+  Check,
+  Leaf,
+  MessageCircle,
+  Minus,
+  Plus,
+  Share2,
+  ShoppingBag,
+  Star,
+  X,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { Product, ProductReview } from '../../types/domain';
+import type { LanguageCode, Product, ProductReview } from '../../types/domain';
 import {
   buildWhatsAppProductUrl,
   computeProductRatingStats,
   formatNaira,
 } from '../../utils/commerce';
+import { pickLocalized } from '../../utils/i18n';
 import { ProductReviewsSection } from './ProductReviewsSection';
 
 interface ProductDetailModalProps {
   product: Product | null;
   reviews: ProductReview[];
   whatsappNumber: string;
+  lang: LanguageCode;
+  isSaved: boolean;
+  onToggleSave: (productId: string) => void;
   onClose: () => void;
   onAddToCart: (product: Product, quantity: number) => void;
   onWhatsAppClick: (productId: string) => void;
@@ -22,6 +37,9 @@ export function ProductDetailModal({
   product,
   reviews,
   whatsappNumber,
+  lang,
+  isSaved,
+  onToggleSave,
   onClose,
   onAddToCart,
   onWhatsAppClick,
@@ -29,6 +47,7 @@ export function ProductDetailModal({
 }: ProductDetailModalProps) {
   const [quantity, setQuantity] = useState(1);
   const [imgFailed, setImgFailed] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
 
   const productReviews = useMemo(
     () => (product ? reviews.filter((r) => r.productId === product.id) : []),
@@ -41,11 +60,39 @@ export function ProductDetailModal({
 
   if (!product) return null;
 
-  const waUrl = buildWhatsAppProductUrl(whatsappNumber, product.name, product.price);
+  const displayName = pickLocalized(product.name, product.nameYo, lang);
+  const displaySubtitle = pickLocalized(product.subtitle, product.subtitleYo, lang);
+  const displayDescription = pickLocalized(product.description, product.descriptionYo, lang);
+  const displayUsage = pickLocalized(product.usageGuide, product.usageGuideYo, lang);
+  const waUrl = buildWhatsAppProductUrl(whatsappNumber, displayName, product.price);
 
   function scrollToReviews() {
     const el = document.getElementById('pdp-reviews');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function handleShareProduct() {
+    if (!product || typeof window === 'undefined') return;
+    const shareUrl = `${window.location.origin}/?product=${encodeURIComponent(product.slug)}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: displayName,
+          text: `${displayName} (${formatNaira(product.price)}) — Supreme Talented Spiritual Home`,
+          url: shareUrl,
+        });
+        return;
+      } catch {
+        // Fall through to clipboard copy
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 2500);
+    } catch {
+      setCopiedShare(false);
+    }
   }
 
   return (
@@ -59,7 +106,7 @@ export function ProductDetailModal({
         <button
           type="button"
           onClick={onClose}
-          aria-label={`Close ${product.name} details`}
+          aria-label={`Close ${displayName} details`}
           className="absolute right-4 top-4 z-10 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-[#16241D] shadow-sm transition hover:bg-white cursor-pointer"
         >
           <X className="h-5 w-5" />
@@ -71,7 +118,7 @@ export function ProductDetailModal({
             {!imgFailed && product.imageUrl ? (
               <img
                 src={product.imageUrl}
-                alt={product.name}
+                alt={displayName}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
                 className="h-full w-full object-cover"
@@ -80,7 +127,7 @@ export function ProductDetailModal({
               <div className="flex h-full min-h-[300px] flex-col items-center justify-center bg-gradient-to-br from-[#EFECE4] to-[#E3DED2] p-8 text-center">
                 <Leaf className="h-10 w-10 text-[#143326]/60" aria-hidden="true" />
                 <p className="mt-3 font-display text-lg font-medium text-[#143326]">
-                  {product.name}
+                  {displayName}
                 </p>
               </div>
             )}
@@ -89,19 +136,27 @@ export function ProductDetailModal({
           {/* Right: Contiguous Purchase Module */}
           <div className="flex flex-col justify-between p-6 md:p-8">
             <div>
-              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#16241D]/60">
+              <div className="flex flex-wrap items-center gap-2 pr-10 text-xs font-medium text-[#16241D]/60">
                 <span>{product.category}</span>
                 <span aria-hidden="true">·</span>
                 <span>{product.sizeLabel}</span>
                 <span aria-hidden="true">·</span>
-                <span>{product.stockCount > 0 ? `${product.stockCount} available` : 'Made to order'}</span>
+                <span>
+                  {product.stockCount > 0
+                    ? lang === 'yo'
+                      ? `${product.stockCount} wà ní ilé`
+                      : `${product.stockCount} available`
+                    : lang === 'yo'
+                      ? 'Ìpèsè lórí àṣẹ'
+                      : 'Made to order'}
+                </span>
               </div>
 
               <h2 id="pdp-title" className="mt-2 font-display text-2xl font-semibold text-[#143326]">
-                {product.name}
+                {displayName}
               </h2>
-              {product.subtitle && (
-                <p className="mt-1 text-sm font-medium text-[#8C5B18]">{product.subtitle}</p>
+              {displaySubtitle && (
+                <p className="mt-1 text-sm font-medium text-[#8C5B18]">{displaySubtitle}</p>
               )}
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -127,13 +182,13 @@ export function ProductDetailModal({
               </div>
 
               <p className="mt-4 text-sm leading-relaxed text-[#16241D]/80">
-                {product.description}
+                {displayDescription}
               </p>
 
               {product.indications.length > 0 && (
                 <div className="mt-5 border-t border-[#143326]/10 pt-4">
                   <h3 className="text-xs font-semibold tracking-wide text-[#143326]">
-                    Traditional Applications
+                    {lang === 'yo' ? 'Ìwúlò Àti Àǹfààní Rẹ̀' : 'Traditional Applications'}
                   </h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-[#16241D]/75">
                     {product.indications.join(' · ')}
@@ -141,13 +196,13 @@ export function ProductDetailModal({
                 </div>
               )}
 
-              {product.usageGuide && (
+              {displayUsage && (
                 <div className="mt-4 border-t border-[#143326]/10 pt-4">
                   <h3 className="text-xs font-semibold tracking-wide text-[#143326]">
-                    Preparation & Guidance
+                    {lang === 'yo' ? 'Ìlànà Lílò' : 'Preparation & Guidance'}
                   </h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-[#16241D]/75">
-                    {product.usageGuide}
+                    {displayUsage}
                   </p>
                 </div>
               )}
@@ -186,23 +241,62 @@ export function ProductDetailModal({
                   className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-[#143326] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1B4332] whitespace-nowrap cursor-pointer"
                 >
                   <ShoppingBag className="h-4 w-4" aria-hidden="true" />
-                  Add to Bag · {formatNaira(product.price * quantity)}
+                  {lang === 'yo' ? 'Fi sínú àpò' : 'Add to Bag'} ·{' '}
+                  {formatNaira(product.price * quantity)}
                 </button>
               </div>
 
-              <a
-                href={waUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => onWhatsAppClick(product.id)}
-                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-md border border-[#143326]/25 bg-white px-4 py-2.5 text-sm font-semibold text-[#143326] transition hover:bg-[#F2EFE8] whitespace-nowrap"
-              >
-                <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                Order Directly on WhatsApp
-              </a>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => onWhatsAppClick(product.id)}
+                  className="inline-flex items-center justify-center gap-2 rounded-md border border-[#143326]/25 bg-white px-4 py-2 text-xs font-semibold text-[#143326] transition hover:bg-[#F2EFE8] whitespace-nowrap"
+                >
+                  <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                  {lang === 'yo' ? 'Ra lórí WhatsApp' : 'Order via WhatsApp'}
+                </a>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onToggleSave(product.id)}
+                    aria-pressed={isSaved}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                      isSaved
+                        ? 'border-[#143326] bg-[#143326] text-white'
+                        : 'border-[#143326]/25 bg-white text-[#143326] hover:bg-[#F2EFE8]'
+                    }`}
+                  >
+                    <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
+                    {isSaved ? (lang === 'yo' ? 'Tọ́jú' : 'Saved') : (lang === 'yo' ? 'Tọ́jú' : 'Save')}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleShareProduct()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[#143326]/25 bg-white px-3 py-2 text-xs font-semibold text-[#143326] transition hover:bg-[#F2EFE8] cursor-pointer"
+                  >
+                    {copiedShare ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Share
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
 
               <p className="mt-3 text-xs text-[#16241D]/55">
-                Herbal wellness products — not medical advice. Consult a qualified professional.
+                {lang === 'yo'
+                  ? 'Àwọn èròjà ìlera ìbílẹ̀ — kì í ṣe ìmọ̀ràn dókítà.'
+                  : 'Herbal wellness products — not medical advice. Consult a qualified professional.'}
               </p>
             </div>
           </div>
@@ -211,7 +305,7 @@ export function ProductDetailModal({
         {/* Customer Reviews & Rating Submission */}
         <ProductReviewsSection
           productId={product.id}
-          productName={product.name}
+          productName={displayName}
           reviews={productReviews}
           onReviewAdded={onReviewAdded}
         />

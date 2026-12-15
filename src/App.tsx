@@ -1,10 +1,29 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminPortal } from './components/admin/AdminPortal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { CartDrawer, type CartEntry } from './components/storefront/CartDrawer';
+import { PrintReceiptModal } from './components/storefront/PrintReceiptModal';
 import { ProductDetailModal } from './components/storefront/ProductDetailModal';
+import { SavedRemediesDrawer } from './components/storefront/SavedRemediesDrawer';
 import { StorefrontView } from './components/storefront/StorefrontView';
-import type { Order, Product, ProductReview, StorefrontPayload } from './types/domain';
+import type {
+  LanguageCode,
+  Order,
+  Product,
+  ProductReview,
+  StorefrontPayload,
+} from './types/domain';
+import { registerCapacitorPushBridge } from './utils/pushClient';
+import { updateStorefrontSeo } from './utils/seo';
+
+const LANG_STORAGE_KEY = 'sts_language';
+const WISHLIST_STORAGE_KEY = 'sts_wishlist';
+const OFFLINE_SNAPSHOT_KEY = 'sts_offline_snapshot';
+
+interface CachedSnapshot {
+  cachedAt: string;
+  payload: StorefrontPayload;
+}
 
 export default function App() {
   const [view, setView] = useState<'storefront' | 'admin'>(() =>
@@ -13,11 +32,35 @@ export default function App() {
   const [storefront, setStorefront] = useState<StorefrontPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [offlineCachedAt, setOfflineCachedAt] = useState<string | null>(null);
+
+  const [lang, setLang] = useState<LanguageCode>(() => {
+    if (typeof window === 'undefined') return 'en';
+    return window.localStorage.getItem(LANG_STORAGE_KEY) === 'yo' ? 'yo' : 'en';
+  });
+
+  const [savedIds, setSavedIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(WISHLIST_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
 
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [preselectZoneId, setPreselectZoneId] = useState<string | undefined>(undefined);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [trackedOrderCode, setTrackedOrderCode] = useState<string | undefined>(undefined);
+  const [trackedOrderCode, setTrackedOrderCode] = useState<string | undefined>(() => {
+    if (typeof window === 'undefined') return undefined;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('track')?.trim() || undefined;
+  });
+  const [printTargetOrder, setPrintTargetOrder] = useState<Partial<Order> | null>(null);
 
   // Admin Bearer token kept strictly in React memory (never persisted in localStorage)
   const [adminToken, setAdminToken] = useState<string | null>(null);
@@ -29,7 +72,32 @@ export default function App() {
       const data = (await res.json()) as StorefrontPayload;
       setStorefront(data);
       setLoadError(null);
+      setOfflineCachedAt(null);
+
+      try {
+        const snapshot: CachedSnapshot = {
+          cachedAt: new Date().toISOString(),
+          payload: data,
+        };
+        window.localStorage.setItem(OFFLINE_SNAPSHOT_KEY, JSON.stringify(snapshot));
+      } catch {
+        // Ignore storage quota errors
+      }
     } catch {
+      try {
+        const raw = window.localStorage.getItem(OFFLINE_SNAPSHOT_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as CachedSnapshot;
+          if (parsed?.payload?.products) {
+            setStorefront(parsed.payload);
+            setOfflineCachedAt(parsed.cachedAt);
+            setLoadError(null);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to error screen
+      }
       setLoadError('Unable to reach Supreme Talented backend. Please refresh.');
     } finally {
       setLoading(false);
@@ -42,6 +110,7 @@ export default function App() {
       path: string,
       productId?: string
     ) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const isCapacitor =
         typeof window !== 'undefined' &&
         Boolean((window as unknown as { Capacitor?: unknown }).Capacitor);
@@ -62,7 +131,41 @@ export default function App() {
   useEffect(() => {
     void loadStorefront();
     logEvent('page_view', '/');
+    void registerCapacitorPushBridge();
   }, [loadStorefront, logEvent]);
+
+  // Parse ?product=<slug> and ?track=<code> deep links once catalog loads
+  useEffect(() => {
+    if (!storefront || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const productParam = params.get('product')?.trim();
+    const trackParam = params.get('track')?.trim();
+
+    if (productParam) {
+      const matched = storefront.products.find(
+        (p) => p.slug === productParam || p.id === productParam
+      );
+      if (matched) {
+        setSelectedProduct(matched);
+      }
+    }
+    if (trackParam) {
+      setTrackedOrderCode(trackParam);
+      setTimeout(() => {
+        document.getElementById('track-order')?.scrollIntoView({ behavior: 'smooth' });
+      }, 150);
+    }
+  }, [storefront]);
+
+  // Update dynamic SEO, OpenGraph tags, canonical URL, and JSON-LD schema
+  useEffect(() => {
+    if (!storefront) return;
+    updateStorefrontSeo({
+      settings: storefront.settings,
+      selectedProduct,
+      faqs: storefront.faqs,
+    });
+  }, [storefront, selectedProduct]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -71,6 +174,30 @@ export default function App() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  function handleLanguageChange(nextLang: LanguageCode) {
+    setLang(nextLang);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(LANG_STORAGE_KEY, nextLang);
+    }
+  }
+
+  function handleToggleSaved(productId: string) {
+    setSavedIds((prev) => {
+      const exists = prev.includes(productId);
+      const next = exists ? prev.filter((id) => id !== productId) : [productId, ...prev];
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(next));
+      }
+      return next;
+    });
+  }
+
+  const savedProducts = useMemo(() => {
+    if (!storefront) return [];
+    const map = new Map(storefront.products.map((p) => [p.id, p]));
+    return savedIds.map((id) => map.get(id)).filter((p): p is Product => Boolean(p));
+  }, [storefront, savedIds]);
 
   function navigateTo(nextView: 'storefront' | 'admin') {
     setView(nextView);
@@ -93,6 +220,36 @@ export default function App() {
     setCartOpen(true);
   }
 
+  function handleReorderOrder(order: Partial<Order>) {
+    if (!storefront || !order.items || order.items.length === 0) return;
+    const catalogMap = new Map(storefront.products.map((p) => [p.id, p]));
+    const matchedEntries: CartEntry[] = [];
+    for (const item of order.items) {
+      const prod = catalogMap.get(item.productId);
+      if (prod && prod.active) {
+        matchedEntries.push({ product: prod, quantity: Math.max(1, item.quantity) });
+      }
+    }
+    if (matchedEntries.length === 0) return;
+
+    setCart((prev) => {
+      const next = [...prev];
+      for (const entry of matchedEntries) {
+        const idx = next.findIndex((e) => e.product.id === entry.product.id);
+        if (idx >= 0) {
+          next[idx] = { ...next[idx], quantity: next[idx].quantity + entry.quantity };
+        } else {
+          next.push(entry);
+        }
+      }
+      return next;
+    });
+    if (order.deliveryZoneId) {
+      setPreselectZoneId(order.deliveryZoneId);
+    }
+    setCartOpen(true);
+  }
+
   function handleUpdateQty(productId: string, delta: number) {
     setCart((prev) =>
       prev
@@ -110,10 +267,24 @@ export default function App() {
   function handleSelectProduct(product: Product) {
     setSelectedProduct(product);
     logEvent('product_view', `/products/${product.slug}`, product.id);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('product', product.slug);
+      window.history.replaceState({}, '', url.toString());
+    }
+  }
+
+  function handleCloseProductModal() {
+    setSelectedProduct(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('product');
+      window.history.replaceState({}, '', url.toString());
+    }
   }
 
   function handleOrderCreated(_order: Order) {
-    // Refresh catalog/orders quietly if needed
+    // Refresh catalog stock quietly if needed
   }
 
   function handleTrackOrderJump(code: string) {
@@ -176,14 +347,27 @@ export default function App() {
       ) : (
         <StorefrontView
           settings={storefront.settings}
+          categories={storefront.categories ?? []}
           products={storefront.products}
           deliveryZones={storefront.deliveryZones}
           faqs={storefront.faqs}
           gallery={storefront.gallery}
           reviews={storefront.reviews ?? []}
           cart={cart}
-          onOpenCart={() => setCartOpen(true)}
+          lang={lang}
+          savedIds={savedIds}
+          vapidPublicKey={storefront.vapidPublicKey}
+          offlineCachedAt={offlineCachedAt}
+          onLanguageChange={handleLanguageChange}
+          onToggleSaved={handleToggleSaved}
+          onOpenSavedDrawer={() => setSavedDrawerOpen(true)}
+          onOpenCart={(zoneId) => {
+            if (zoneId) setPreselectZoneId(zoneId);
+            setCartOpen(true);
+          }}
           onAddToCart={handleAddToCart}
+          onReorderOrder={handleReorderOrder}
+          onPrintOrder={(order) => setPrintTargetOrder(order)}
           onSelectProduct={handleSelectProduct}
           onOpenAdmin={() => navigateTo('admin')}
           onWhatsAppClick={(productId) => logEvent('whatsapp_click', '/', productId)}
@@ -196,10 +380,23 @@ export default function App() {
         product={selectedProduct}
         reviews={storefront.reviews ?? []}
         whatsappNumber={storefront.settings.whatsappNumber}
-        onClose={() => setSelectedProduct(null)}
+        lang={lang}
+        isSaved={Boolean(selectedProduct && savedIds.includes(selectedProduct.id))}
+        onToggleSave={handleToggleSaved}
+        onClose={handleCloseProductModal}
         onAddToCart={handleAddToCart}
         onWhatsAppClick={(productId) => logEvent('whatsapp_click', '/pdp', productId)}
         onReviewAdded={handleReviewAdded}
+      />
+
+      <SavedRemediesDrawer
+        open={savedDrawerOpen}
+        products={savedProducts}
+        lang={lang}
+        onClose={() => setSavedDrawerOpen(false)}
+        onSelectProduct={handleSelectProduct}
+        onMoveToBag={(product) => handleAddToCart(product, 1)}
+        onRemoveSaved={handleToggleSaved}
       />
 
       <CartDrawer
@@ -207,12 +404,22 @@ export default function App() {
         items={cart}
         deliveryZones={storefront.deliveryZones}
         whatsappNumber={storefront.settings.whatsappNumber}
+        lang={lang}
+        preselectedZoneId={preselectZoneId}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
         onClearCart={() => setCart([])}
         onOrderCreated={handleOrderCreated}
         onTrackOrder={handleTrackOrderJump}
+        onPrintOrder={(order) => setPrintTargetOrder(order)}
+      />
+
+      <PrintReceiptModal
+        order={printTargetOrder}
+        settings={storefront.settings}
+        allowWaybillToggle={view === 'admin'}
+        onClose={() => setPrintTargetOrder(null)}
       />
 
       <OfflineIndicator />

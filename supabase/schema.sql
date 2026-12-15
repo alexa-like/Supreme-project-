@@ -3,19 +3,36 @@
 
 create extension if not exists "pgcrypto";
 
+create table if not exists public.categories (
+  id text primary key,
+  slug text unique not null,
+  name text not null,
+  name_yo text,
+  description text,
+  sort_order integer not null default 0,
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
 create table if not exists public.products (
   id uuid primary key default gen_random_uuid(),
   slug text unique not null,
   name text not null,
+  name_yo text,
   subtitle text,
+  subtitle_yo text,
   description text not null,
+  description_yo text,
   price numeric(12, 2) not null check (price >= 0),
-  category text not null check (category in ('Healing', 'Protection', 'Cleansing', 'Spiritual Blends')),
+  cost_price numeric(12, 2) default 0 check (cost_price >= 0),
+  category text not null,
   image_url text not null,
   indications text[] default '{}',
   usage_guide text,
+  usage_guide_yo text,
   size_label text default '750ml',
   stock_count integer not null default 25 check (stock_count >= 0),
+  low_stock_threshold integer not null default 5 check (low_stock_threshold >= 0),
   featured boolean not null default false,
   trending boolean not null default false,
   active boolean not null default true,
@@ -47,7 +64,12 @@ create table if not exists public.orders (
   total numeric(12, 2) not null,
   payment_method text not null default 'whatsapp_confirm',
   status text not null default 'Pending' check (status in ('Pending', 'Confirmed', 'Dispatched', 'Delivered', 'Cancelled')),
+  waybill_number text,
+  courier_name text,
+  estimated_delivery_eta text,
+  status_history jsonb not null default '[]'::jsonb,
   notes text,
+  source text not null default 'web',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -128,7 +150,34 @@ create table if not exists public.product_reviews (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.inventory_logs (
+  id uuid primary key default gen_random_uuid(),
+  product_id text not null,
+  product_name text not null,
+  delta integer not null,
+  previous_stock integer not null,
+  new_stock integer not null,
+  reason text not null,
+  note text,
+  actor_email text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.push_subscriptions (
+  id text primary key,
+  kind text not null check (kind in ('web', 'fcm')),
+  tracking_code text,
+  customer_phone text,
+  endpoint text,
+  keys jsonb,
+  fcm_token text,
+  platform text not null default 'web',
+  created_at timestamptz not null default now()
+);
+
 create index if not exists idx_product_reviews_product_id on public.product_reviews (product_id);
+create index if not exists idx_inventory_logs_product_id on public.inventory_logs (product_id);
+create index if not exists idx_orders_tracking_code on public.orders (tracking_code);
 
 -- Storage bucket for product and gallery uploads (public read, service-role write)
 insert into storage.buckets (id, name, public)
@@ -136,6 +185,7 @@ values ('product-images', 'product-images', true)
 on conflict (id) do nothing;
 
 -- Enable Row Level Security (server-side service role bypasses RLS; anon reads public storefront tables)
+alter table public.categories enable row level security;
 alter table public.products enable row level security;
 alter table public.delivery_zones enable row level security;
 alter table public.faqs enable row level security;
@@ -146,7 +196,10 @@ alter table public.consultations enable row level security;
 alter table public.analytics_events enable row level security;
 alter table public.admin_credentials enable row level security;
 alter table public.product_reviews enable row level security;
+alter table public.inventory_logs enable row level security;
+alter table public.push_subscriptions enable row level security;
 
+create policy "Public read active categories" on public.categories for select using (active = true);
 create policy "Public read active products" on public.products for select using (active = true);
 create policy "Public read active delivery zones" on public.delivery_zones for select using (active = true);
 create policy "Public read active faqs" on public.faqs for select using (active = true);

@@ -4,17 +4,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   AnalyticsEvent,
+  CategoryItem,
   Consultation,
   ConsultationStatus,
   DeliveryZone,
   FaqItem,
   GalleryItem,
+  InventoryLog,
   Order,
   OrderStatus,
+  OrderStatusHistoryEntry,
   Product,
   ProductReview,
+  PushSubscriptionRecord,
   StoreSettings,
 } from '../src/types/domain';
+import { normalizePhoneDigits } from '../src/utils/commerce';
 import { createInitialSeedState, type LocalDatabaseState } from './seed';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -40,6 +45,57 @@ function ensureLocalDirs() {
   if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
+function hydrateLocalState(parsed: Partial<LocalDatabaseState>): LocalDatabaseState {
+  const seed = createInitialSeedState();
+  const categories =
+    Array.isArray(parsed.categories) && parsed.categories.length > 0
+      ? parsed.categories
+      : seed.categories;
+
+  const products = (Array.isArray(parsed.products) ? parsed.products : seed.products).map((p) => {
+    const seedMatch = seed.products.find((sp) => sp.id === p.id || sp.slug === p.slug);
+    return {
+      ...p,
+      costPrice: p.costPrice ?? seedMatch?.costPrice ?? Math.round(p.price * 0.45),
+      lowStockThreshold: p.lowStockThreshold ?? seedMatch?.lowStockThreshold ?? 5,
+      nameYo: p.nameYo ?? seedMatch?.nameYo,
+      subtitleYo: p.subtitleYo ?? seedMatch?.subtitleYo,
+      descriptionYo: p.descriptionYo ?? seedMatch?.descriptionYo,
+      usageGuideYo: p.usageGuideYo ?? seedMatch?.usageGuideYo,
+    };
+  });
+
+  const orders = (Array.isArray(parsed.orders) ? parsed.orders : seed.orders).map((o) => {
+    const seedMatch = seed.orders.find((so) => so.id === o.id || so.trackingCode === o.trackingCode);
+    return {
+      ...o,
+      waybillNumber: o.waybillNumber ?? seedMatch?.waybillNumber,
+      courierName: o.courierName ?? seedMatch?.courierName,
+      estimatedDeliveryEta: o.estimatedDeliveryEta ?? seedMatch?.estimatedDeliveryEta,
+      statusHistory:
+        Array.isArray(o.statusHistory) && o.statusHistory.length > 0
+          ? o.statusHistory
+          : seedMatch?.statusHistory ?? [{ status: o.status, timestamp: o.createdAt }],
+    };
+  });
+
+  return {
+    categories,
+    products,
+    deliveryZones: Array.isArray(parsed.deliveryZones) ? parsed.deliveryZones : seed.deliveryZones,
+    orders,
+    consultations: Array.isArray(parsed.consultations) ? parsed.consultations : seed.consultations,
+    faqs: Array.isArray(parsed.faqs) ? parsed.faqs : seed.faqs,
+    gallery: Array.isArray(parsed.gallery) ? parsed.gallery : seed.gallery,
+    reviews: Array.isArray(parsed.reviews) ? parsed.reviews : seed.reviews,
+    inventoryLogs: Array.isArray(parsed.inventoryLogs) ? parsed.inventoryLogs : seed.inventoryLogs,
+    pushSubscriptions: Array.isArray(parsed.pushSubscriptions) ? parsed.pushSubscriptions : [],
+    analyticsEvents: Array.isArray(parsed.analyticsEvents) ? parsed.analyticsEvents : seed.analyticsEvents,
+    settings: parsed.settings ? { ...seed.settings, ...parsed.settings } : seed.settings,
+    adminCredential: parsed.adminCredential ?? null,
+  };
+}
+
 function readLocalState(): LocalDatabaseState {
   ensureLocalDirs();
   if (!fs.existsSync(DB_FILE)) {
@@ -49,11 +105,8 @@ function readLocalState(): LocalDatabaseState {
   }
   try {
     const raw = fs.readFileSync(DB_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as LocalDatabaseState;
-    if (!Array.isArray(parsed.reviews)) {
-      parsed.reviews = createInitialSeedState().reviews;
-    }
-    return parsed;
+    const parsed = JSON.parse(raw) as Partial<LocalDatabaseState>;
+    return hydrateLocalState(parsed);
   } catch {
     const fallback = createInitialSeedState();
     fs.writeFileSync(DB_FILE, JSON.stringify(fallback, null, 2), 'utf8');
@@ -69,20 +122,42 @@ function writeLocalState(state: LocalDatabaseState): void {
 }
 
 // Mapper helpers for Supabase snake_case rows <-> domain camelCase objects
+function mapCategoryRow(row: Record<string, unknown>): CategoryItem {
+  return {
+    id: String(row.id),
+    slug: String(row.slug),
+    name: String(row.name),
+    nameYo: row.name_yo ? String(row.name_yo) : undefined,
+    description: row.description ? String(row.description) : undefined,
+    sortOrder: Number(row.sort_order ?? 0),
+    active: row.active !== false,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+  };
+}
+
 function mapProductRow(row: Record<string, unknown>): Product {
   return {
     id: String(row.id),
     slug: String(row.slug),
     name: String(row.name),
+    nameYo: row.name_yo ? String(row.name_yo) : undefined,
     subtitle: row.subtitle ? String(row.subtitle) : undefined,
+    subtitleYo: row.subtitle_yo ? String(row.subtitle_yo) : undefined,
     description: String(row.description ?? ''),
+    descriptionYo: row.description_yo ? String(row.description_yo) : undefined,
     price: Number(row.price ?? 0),
-    category: row.category as Product['category'],
+    costPrice: row.cost_price !== undefined && row.cost_price !== null ? Number(row.cost_price) : undefined,
+    category: String(row.category ?? 'Healing'),
     imageUrl: String(row.image_url ?? ''),
     indications: Array.isArray(row.indications) ? row.indications.map(String) : [],
     usageGuide: String(row.usage_guide ?? ''),
+    usageGuideYo: row.usage_guide_yo ? String(row.usage_guide_yo) : undefined,
     sizeLabel: String(row.size_label ?? 'Standard'),
     stockCount: Number(row.stock_count ?? 0),
+    lowStockThreshold:
+      row.low_stock_threshold !== undefined && row.low_stock_threshold !== null
+        ? Number(row.low_stock_threshold)
+        : 5,
     featured: Boolean(row.featured),
     trending: Boolean(row.trending),
     active: row.active !== false,
@@ -107,6 +182,12 @@ function mapOrderRow(row: Record<string, unknown>): Order {
     total: Number(row.total ?? 0),
     paymentMethod: (row.payment_method as Order['paymentMethod']) ?? 'whatsapp_confirm',
     status: (row.status as OrderStatus) ?? 'Pending',
+    waybillNumber: row.waybill_number ? String(row.waybill_number) : undefined,
+    courierName: row.courier_name ? String(row.courier_name) : undefined,
+    estimatedDeliveryEta: row.estimated_delivery_eta ? String(row.estimated_delivery_eta) : undefined,
+    statusHistory: Array.isArray(row.status_history)
+      ? (row.status_history as OrderStatusHistoryEntry[])
+      : undefined,
     notes: row.notes ? String(row.notes) : undefined,
     source: row.source === 'android' ? 'android' : 'web',
     createdAt: String(row.created_at ?? new Date().toISOString()),
@@ -135,6 +216,92 @@ function mapSettingsRow(row: Record<string, unknown>, fallback: StoreSettings): 
 }
 
 export const store = {
+  async getCategories(includeInactive = false): Promise<CategoryItem[]> {
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      let query = sb.from('categories').select('*').order('sort_order', { ascending: true });
+      if (!includeInactive) query = query.eq('active', true);
+      const { data, error } = await query;
+      if (!error && data && data.length > 0) {
+        return data.map((r) => mapCategoryRow(r as Record<string, unknown>));
+      }
+    }
+    const list = [...readLocalState().categories].sort((a, b) => a.sortOrder - b.sortOrder);
+    return includeInactive ? list : list.filter((c) => c.active);
+  },
+
+  async createCategory(
+    input: Omit<CategoryItem, 'id' | 'createdAt' | 'sortOrder'>
+  ): Promise<CategoryItem> {
+    const state = readLocalState();
+    const category: CategoryItem = {
+      ...input,
+      id: `cat-${crypto.randomUUID().slice(0, 8)}`,
+      sortOrder: state.categories.length + 1,
+      createdAt: new Date().toISOString(),
+    };
+
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { data, error } = await sb
+        .from('categories')
+        .insert({
+          id: category.id,
+          slug: category.slug,
+          name: category.name,
+          name_yo: category.nameYo ?? null,
+          description: category.description ?? null,
+          sort_order: category.sortOrder,
+          active: category.active,
+        })
+        .select()
+        .single();
+      if (!error && data) return mapCategoryRow(data as Record<string, unknown>);
+    }
+
+    state.categories.push(category);
+    writeLocalState(state);
+    return category;
+  },
+
+  async updateCategory(id: string, patch: Partial<CategoryItem>): Promise<CategoryItem | null> {
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const dbPatch: Record<string, unknown> = {};
+      if (patch.name !== undefined) dbPatch.name = patch.name;
+      if (patch.slug !== undefined) dbPatch.slug = patch.slug;
+      if (patch.nameYo !== undefined) dbPatch.name_yo = patch.nameYo;
+      if (patch.description !== undefined) dbPatch.description = patch.description;
+      if (patch.sortOrder !== undefined) dbPatch.sort_order = patch.sortOrder;
+      if (patch.active !== undefined) dbPatch.active = patch.active;
+
+      const { data, error } = await sb.from('categories').update(dbPatch).eq('id', id).select().single();
+      if (!error && data) return mapCategoryRow(data as Record<string, unknown>);
+    }
+
+    const state = readLocalState();
+    const idx = state.categories.findIndex((c) => c.id === id);
+    if (idx === -1) return null;
+    state.categories[idx] = { ...state.categories[idx], ...patch, id };
+    writeLocalState(state);
+    return state.categories[idx];
+  },
+
+  async deleteCategory(id: string): Promise<boolean> {
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { error } = await sb.from('categories').delete().eq('id', id);
+      if (!error) return true;
+    }
+
+    const state = readLocalState();
+    const before = state.categories.length;
+    state.categories = state.categories.filter((c) => c.id !== id);
+    if (state.categories.length === before) return false;
+    writeLocalState(state);
+    return true;
+  },
+
   async getProducts(includeInactive = false): Promise<Product[]> {
     const sb = getSupabaseAdminClient();
     if (sb) {
@@ -170,15 +337,21 @@ export const store = {
         .insert({
           slug: product.slug,
           name: product.name,
+          name_yo: product.nameYo ?? null,
           subtitle: product.subtitle ?? null,
+          subtitle_yo: product.subtitleYo ?? null,
           description: product.description,
+          description_yo: product.descriptionYo ?? null,
           price: product.price,
+          cost_price: product.costPrice ?? 0,
           category: product.category,
           image_url: product.imageUrl,
           indications: product.indications,
           usage_guide: product.usageGuide,
+          usage_guide_yo: product.usageGuideYo ?? null,
           size_label: product.sizeLabel,
           stock_count: product.stockCount,
+          low_stock_threshold: product.lowStockThreshold ?? 5,
           featured: product.featured,
           trending: product.trending,
           active: product.active,
@@ -200,16 +373,22 @@ export const store = {
     if (sb) {
       const dbPatch: Record<string, unknown> = { updated_at: now };
       if (patch.name !== undefined) dbPatch.name = patch.name;
+      if (patch.nameYo !== undefined) dbPatch.name_yo = patch.nameYo;
       if (patch.slug !== undefined) dbPatch.slug = patch.slug;
       if (patch.subtitle !== undefined) dbPatch.subtitle = patch.subtitle;
+      if (patch.subtitleYo !== undefined) dbPatch.subtitle_yo = patch.subtitleYo;
       if (patch.description !== undefined) dbPatch.description = patch.description;
+      if (patch.descriptionYo !== undefined) dbPatch.description_yo = patch.descriptionYo;
       if (patch.price !== undefined) dbPatch.price = patch.price;
+      if (patch.costPrice !== undefined) dbPatch.cost_price = patch.costPrice;
       if (patch.category !== undefined) dbPatch.category = patch.category;
       if (patch.imageUrl !== undefined) dbPatch.image_url = patch.imageUrl;
       if (patch.indications !== undefined) dbPatch.indications = patch.indications;
       if (patch.usageGuide !== undefined) dbPatch.usage_guide = patch.usageGuide;
+      if (patch.usageGuideYo !== undefined) dbPatch.usage_guide_yo = patch.usageGuideYo;
       if (patch.sizeLabel !== undefined) dbPatch.size_label = patch.sizeLabel;
       if (patch.stockCount !== undefined) dbPatch.stock_count = patch.stockCount;
+      if (patch.lowStockThreshold !== undefined) dbPatch.low_stock_threshold = patch.lowStockThreshold;
       if (patch.featured !== undefined) dbPatch.featured = patch.featured;
       if (patch.trending !== undefined) dbPatch.trending = patch.trending;
       if (patch.active !== undefined) dbPatch.active = patch.active;
@@ -239,6 +418,86 @@ export const store = {
     if (state.products.length === before) return false;
     writeLocalState(state);
     return true;
+  },
+
+  async getInventoryLogs(limit = 50): Promise<InventoryLog[]> {
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { data, error } = await sb
+        .from('inventory_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (!error && data) {
+        return data.map((r) => ({
+          id: String(r.id),
+          productId: String(r.product_id),
+          productName: String(r.product_name),
+          delta: Number(r.delta),
+          previousStock: Number(r.previous_stock),
+          newStock: Number(r.new_stock),
+          reason: r.reason as InventoryLog['reason'],
+          note: r.note ? String(r.note) : undefined,
+          actorEmail: r.actor_email ? String(r.actor_email) : undefined,
+          createdAt: String(r.created_at),
+        }));
+      }
+    }
+    return readLocalState().inventoryLogs.slice(0, limit);
+  },
+
+  async adjustProductStock(input: {
+    productId: string;
+    delta: number;
+    reason: InventoryLog['reason'];
+    note?: string;
+    actorEmail?: string;
+  }): Promise<{ product: Product; log: InventoryLog } | null> {
+    const current = await this.getProductById(input.productId);
+    if (!current) return null;
+
+    const previousStock = current.stockCount;
+    const newStock = Math.max(0, previousStock + Math.round(input.delta));
+    const actualDelta = newStock - previousStock;
+
+    const updated = await this.updateProduct(current.id, { stockCount: newStock });
+    if (!updated) return null;
+
+    const log: InventoryLog = {
+      id: `inv-${crypto.randomUUID().slice(0, 8)}`,
+      productId: current.id,
+      productName: current.name,
+      delta: actualDelta,
+      previousStock,
+      newStock,
+      reason: input.reason,
+      note: input.note,
+      actorEmail: input.actorEmail,
+      createdAt: new Date().toISOString(),
+    };
+
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      await sb.from('inventory_logs').insert({
+        product_id: log.productId,
+        product_name: log.productName,
+        delta: log.delta,
+        previous_stock: log.previousStock,
+        new_stock: log.newStock,
+        reason: log.reason,
+        note: log.note ?? null,
+        actor_email: log.actorEmail ?? null,
+      });
+    } else {
+      const state = readLocalState();
+      state.inventoryLogs.unshift(log);
+      if (state.inventoryLogs.length > 200) {
+        state.inventoryLogs = state.inventoryLogs.slice(0, 200);
+      }
+      writeLocalState(state);
+    }
+
+    return { product: updated, log };
   },
 
   async getDeliveryZones(): Promise<DeliveryZone[]> {
@@ -305,10 +564,22 @@ export const store = {
     return orders.find((o) => o.trackingCode.toUpperCase() === normalized) ?? null;
   },
 
+  async findOrdersByPhone(phone: string): Promise<Order[]> {
+    const target = normalizePhoneDigits(phone);
+    if (!target) return [];
+    const orders = await this.getOrders();
+    return orders
+      .filter((o) => normalizePhoneDigits(o.customerPhone) === target)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  },
+
   async createOrder(orderInput: Omit<Order, 'id' | 'createdAt' | 'updatedAt'>): Promise<Order> {
     const now = new Date().toISOString();
     const order: Order = {
       ...orderInput,
+      statusHistory: orderInput.statusHistory ?? [
+        { status: orderInput.status, timestamp: now, note: 'Order logged at checkout.' },
+      ],
       id: `ord-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: now,
       updatedAt: now,
@@ -332,7 +603,12 @@ export const store = {
           total: order.total,
           payment_method: order.paymentMethod,
           status: order.status,
+          waybill_number: order.waybillNumber ?? null,
+          courier_name: order.courierName ?? null,
+          estimated_delivery_eta: order.estimatedDeliveryEta ?? null,
+          status_history: order.statusHistory ?? [],
           notes: order.notes ?? null,
+          source: order.source,
         })
         .select()
         .single();
@@ -345,25 +621,110 @@ export const store = {
     return order;
   },
 
-  async updateOrderStatus(id: string, status: OrderStatus): Promise<Order | null> {
+  async updateOrderDetails(
+    id: string,
+    patch: {
+      status?: OrderStatus;
+      waybillNumber?: string;
+      courierName?: string;
+      estimatedDeliveryEta?: string;
+      note?: string;
+      actorEmail?: string;
+    }
+  ): Promise<{ order: Order; statusChanged: boolean } | null> {
+    const orders = await this.getOrders();
+    const existing = orders.find((o) => o.id === id);
+    if (!existing) return null;
+
     const now = new Date().toISOString();
+    const nextStatus = patch.status ?? existing.status;
+    const statusChanged = nextStatus !== existing.status;
+
+    const nextHistory: OrderStatusHistoryEntry[] = [...(existing.statusHistory ?? [])];
+    if (nextHistory.length === 0) {
+      nextHistory.push({ status: existing.status, timestamp: existing.createdAt });
+    }
+    if (statusChanged || patch.note) {
+      nextHistory.push({
+        status: nextStatus,
+        timestamp: now,
+        note: patch.note || (patch.waybillNumber ? `Waybill: ${patch.waybillNumber}` : undefined),
+      });
+    }
+
+    const updatedOrder: Order = {
+      ...existing,
+      status: nextStatus,
+      waybillNumber: patch.waybillNumber !== undefined ? patch.waybillNumber : existing.waybillNumber,
+      courierName: patch.courierName !== undefined ? patch.courierName : existing.courierName,
+      estimatedDeliveryEta:
+        patch.estimatedDeliveryEta !== undefined
+          ? patch.estimatedDeliveryEta
+          : existing.estimatedDeliveryEta,
+      statusHistory: nextHistory,
+      updatedAt: now,
+    };
+
     const sb = getSupabaseAdminClient();
     if (sb) {
       const { data, error } = await sb
         .from('orders')
-        .update({ status, updated_at: now })
+        .update({
+          status: updatedOrder.status,
+          waybill_number: updatedOrder.waybillNumber ?? null,
+          courier_name: updatedOrder.courierName ?? null,
+          estimated_delivery_eta: updatedOrder.estimatedDeliveryEta ?? null,
+          status_history: updatedOrder.statusHistory,
+          updated_at: now,
+        })
         .eq('id', id)
         .select()
         .single();
-      if (!error && data) return mapOrderRow(data as Record<string, unknown>);
+      if (!error && data) {
+        if (statusChanged && (nextStatus === 'Confirmed' || nextStatus === 'Dispatched')) {
+          const alreadyDeducted = (existing.statusHistory ?? []).some(
+            (h) => h.status === 'Confirmed' || h.status === 'Dispatched' || h.status === 'Delivered'
+          );
+          if (!alreadyDeducted) {
+            for (const item of existing.items) {
+              await this.adjustProductStock({
+                productId: item.productId,
+                delta: -item.quantity,
+                reason: 'order_confirmed',
+                note: `Order ${existing.trackingCode} ${nextStatus.toLowerCase()}`,
+                actorEmail: patch.actorEmail,
+              });
+            }
+          }
+        }
+        return { order: mapOrderRow(data as Record<string, unknown>), statusChanged };
+      }
     }
 
     const state = readLocalState();
     const idx = state.orders.findIndex((o) => o.id === id);
     if (idx === -1) return null;
-    state.orders[idx] = { ...state.orders[idx], status, updatedAt: now };
+    state.orders[idx] = updatedOrder;
     writeLocalState(state);
-    return state.orders[idx];
+
+    if (statusChanged && (nextStatus === 'Confirmed' || nextStatus === 'Dispatched')) {
+      const alreadyDeducted = (existing.statusHistory ?? []).some(
+        (h) => h.status === 'Confirmed' || h.status === 'Dispatched' || h.status === 'Delivered'
+      );
+      if (!alreadyDeducted) {
+        for (const item of existing.items) {
+          await this.adjustProductStock({
+            productId: item.productId,
+            delta: -item.quantity,
+            reason: 'order_confirmed',
+            note: `Order ${existing.trackingCode} ${nextStatus.toLowerCase()}`,
+            actorEmail: patch.actorEmail,
+          });
+        }
+      }
+    }
+
+    return { order: updatedOrder, statusChanged };
   },
 
   async getConsultations(): Promise<Consultation[]> {
@@ -378,7 +739,7 @@ export const store = {
           id: String(r.id),
           customerName: String(r.customer_name),
           customerPhone: String(r.customer_phone),
-          category: r.category as Consultation['category'],
+          category: String(r.category),
           preferredWindow: String(r.preferred_window),
           concernSummary: String(r.concern_summary),
           status: r.status as ConsultationStatus,
@@ -418,7 +779,7 @@ export const store = {
           id: String(data.id),
           customerName: String(data.customer_name),
           customerPhone: String(data.customer_phone),
-          category: data.category as Consultation['category'],
+          category: String(data.category),
           preferredWindow: String(data.preferred_window),
           concernSummary: String(data.concern_summary),
           status: data.status as ConsultationStatus,
@@ -447,7 +808,7 @@ export const store = {
           id: String(data.id),
           customerName: String(data.customer_name),
           customerPhone: String(data.customer_phone),
-          category: data.category as Consultation['category'],
+          category: String(data.category),
           preferredWindow: String(data.preferred_window),
           concernSummary: String(data.concern_summary),
           status: data.status as ConsultationStatus,
@@ -653,6 +1014,68 @@ export const store = {
     state.settings = next;
     writeLocalState(state);
     return next;
+  },
+
+  async getPushSubscriptions(): Promise<PushSubscriptionRecord[]> {
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { data, error } = await sb.from('push_subscriptions').select('*');
+      if (!error && data) {
+        return data.map((r) => ({
+          id: String(r.id),
+          kind: r.kind === 'fcm' ? 'fcm' : 'web',
+          trackingCode: r.tracking_code ? String(r.tracking_code) : undefined,
+          customerPhone: r.customer_phone ? String(r.customer_phone) : undefined,
+          endpoint: r.endpoint ? String(r.endpoint) : undefined,
+          keys: r.keys as PushSubscriptionRecord['keys'],
+          fcmToken: r.fcm_token ? String(r.fcm_token) : undefined,
+          platform: r.platform === 'android' ? 'android' : 'web',
+          createdAt: String(r.created_at),
+        }));
+      }
+    }
+    return readLocalState().pushSubscriptions;
+  },
+
+  async upsertPushSubscription(
+    input: Omit<PushSubscriptionRecord, 'id' | 'createdAt'>
+  ): Promise<PushSubscriptionRecord> {
+    const identifier =
+      input.kind === 'web'
+        ? crypto.createHash('sha256').update(input.endpoint || '').digest('hex').slice(0, 16)
+        : crypto.createHash('sha256').update(input.fcmToken || '').digest('hex').slice(0, 16);
+
+    const record: PushSubscriptionRecord = {
+      ...input,
+      id: `push-${identifier}`,
+      createdAt: new Date().toISOString(),
+    };
+
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { error } = await sb.from('push_subscriptions').upsert({
+        id: record.id,
+        kind: record.kind,
+        tracking_code: record.trackingCode ?? null,
+        customer_phone: record.customerPhone ?? null,
+        endpoint: record.endpoint ?? null,
+        keys: record.keys ?? null,
+        fcm_token: record.fcmToken ?? null,
+        platform: record.platform,
+        created_at: record.createdAt,
+      });
+      if (!error) return record;
+    }
+
+    const state = readLocalState();
+    const existingIdx = state.pushSubscriptions.findIndex((s) => s.id === record.id);
+    if (existingIdx >= 0) {
+      state.pushSubscriptions[existingIdx] = record;
+    } else {
+      state.pushSubscriptions.unshift(record);
+    }
+    writeLocalState(state);
+    return record;
   },
 
   async getAnalyticsEvents(): Promise<AnalyticsEvent[]> {

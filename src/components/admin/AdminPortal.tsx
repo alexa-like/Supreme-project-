@@ -1,9 +1,11 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   BarChart3,
   CheckCircle2,
   Database,
   ExternalLink,
+  FolderPlus,
   ImagePlus,
   LayoutDashboard,
   Lock,
@@ -11,21 +13,27 @@ import {
   MessageSquare,
   Package,
   Plus,
+  Printer,
+  QrCode,
   RefreshCw,
+  Rocket,
   Settings,
-  Smartphone,
   Star,
   Trash2,
   Truck,
+  Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import type {
   AnalyticsSummary,
+  CategoryItem,
   Consultation,
   ConsultationStatus,
+  CustomerCrmRecord,
   DeliveryZone,
   FaqItem,
   GalleryItem,
+  InventoryLog,
   Order,
   OrderStatus,
   Product,
@@ -33,10 +41,26 @@ import type {
   ProductReview,
   StoreSettings,
 } from '../../types/domain';
-import { formatNaira, normalizeWhatsAppNumber } from '../../utils/commerce';
+import {
+  buildWhatsAppPendingOrderReminderUrl,
+  computeLowStockProducts,
+  formatNaira,
+  normalizeWhatsAppNumber,
+} from '../../utils/commerce';
+import { PrintReceiptModal } from '../storefront/PrintReceiptModal';
+import { AdminCustomersTab } from './AdminCustomersTab';
+import { AdminLaunchKitTab } from './AdminLaunchKitTab';
+import { AdminQrStudioModal } from './AdminQrStudioModal';
 import { SalesTrendChart } from './SalesTrendChart';
 
-type AdminTab = 'overview' | 'products' | 'orders' | 'consultations' | 'content' | 'mobile';
+type AdminTab =
+  | 'overview'
+  | 'products'
+  | 'orders'
+  | 'customers'
+  | 'consultations'
+  | 'content'
+  | 'launch';
 
 interface AdminPortalProps {
   adminToken: string | null;
@@ -54,6 +78,7 @@ interface AdminStatusResponse {
 }
 
 interface AdminOverviewResponse {
+  categories: CategoryItem[];
   products: Product[];
   orders: Order[];
   consultations: Consultation[];
@@ -61,8 +86,17 @@ interface AdminOverviewResponse {
   faqs: FaqItem[];
   gallery: GalleryItem[];
   reviews: ProductReview[];
+  inventoryLogs: InventoryLog[];
+  customers: CustomerCrmRecord[];
   settings: StoreSettings;
   analytics: AnalyticsSummary;
+  pushStats: {
+    webCount: number;
+    fcmCount: number;
+    webPushConfigured: boolean;
+    fcmConfigured: boolean;
+    androidShaConfigured: boolean;
+  };
   storageMode: 'supabase' | 'local';
 }
 
@@ -118,19 +152,47 @@ export function AdminPortal({
   // Product editor state
   const [editingProduct, setEditingProduct] = useState<Partial<Product> | null>(null);
   const [pName, setPName] = useState('');
+  const [pNameYo, setPNameYo] = useState('');
   const [pSubtitle, setPSubtitle] = useState('');
+  const [pSubtitleYo, setPSubtitleYo] = useState('');
   const [pCategory, setPCategory] = useState<ProductCategory>('Healing');
   const [pPrice, setPPrice] = useState('25000');
+  const [pCostPrice, setPCostPrice] = useState('12000');
   const [pSize, setPSize] = useState('750ml Bottle');
   const [pStock, setPStock] = useState('20');
+  const [pLowStockThreshold, setPLowStockThreshold] = useState('5');
   const [pImageUrl, setPImageUrl] = useState('/src/assets/images/product_hypertesb_elixir_1797360491527.jpg');
   const [pIndications, setPIndications] = useState('');
   const [pUsage, setPUsage] = useState('');
+  const [pUsageYo, setPUsageYo] = useState('');
   const [pDesc, setPDesc] = useState('');
+  const [pDescYo, setPDescYo] = useState('');
   const [pFeatured, setPFeatured] = useState(false);
   const [pTrending, setPTrending] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
+
+  // Dynamic Categories Manager
+  const [showCategoryManager, setShowCategoryManager] = useState(false);
+  const [catName, setCatName] = useState('');
+  const [catNameYo, setCatNameYo] = useState('');
+  const [catDesc, setCatDesc] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+
+  // Inventory quick adjustment
+  const [stockAdjustProduct, setStockAdjustProduct] = useState<Product | null>(null);
+  const [stockDelta, setStockDelta] = useState('10');
+  const [stockNote, setStockNote] = useState('Fresh Ogbomoso batch bottled');
+
+  // QR Sticker Studio & Order Waybill / Print modals
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [qrInitialTargetId, setQrInitialTargetId] = useState<string | undefined>(undefined);
+  const [printingOrder, setPrintingOrder] = useState<Order | null>(null);
+  const [editingOrderWaybill, setEditingOrderWaybill] = useState<Order | null>(null);
+  const [wCourier, setWCourier] = useState('');
+  const [wNumber, setWNumber] = useState('');
+  const [wEta, setWEta] = useState('');
+  const [wNote, setWNote] = useState('');
 
   // FAQ & Gallery quick-add
   const [faqQuestion, setFaqQuestion] = useState('');
@@ -216,15 +278,21 @@ export function AdminPortal({
   function openNewProductEditor() {
     setEditingProduct({});
     setPName('');
+    setPNameYo('');
     setPSubtitle('');
-    setPCategory('Healing');
+    setPSubtitleYo('');
+    setPCategory(overview?.categories[0]?.name ?? 'Healing');
     setPPrice('15000');
+    setPCostPrice('7500');
     setPSize('500ml Bottle');
     setPStock('25');
+    setPLowStockThreshold('5');
     setPImageUrl('/src/assets/images/product_hypertesb_elixir_1797360491527.jpg');
     setPIndications('');
     setPUsage('');
+    setPUsageYo('');
     setPDesc('');
+    setPDescYo('');
     setPFeatured(false);
     setPTrending(false);
   }
@@ -232,15 +300,21 @@ export function AdminPortal({
   function openEditProductEditor(p: Product) {
     setEditingProduct(p);
     setPName(p.name);
+    setPNameYo(p.nameYo ?? '');
     setPSubtitle(p.subtitle ?? '');
+    setPSubtitleYo(p.subtitleYo ?? '');
     setPCategory(p.category);
     setPPrice(String(p.price));
+    setPCostPrice(String(p.costPrice ?? Math.round(p.price * 0.5)));
     setPSize(p.sizeLabel);
     setPStock(String(p.stockCount));
+    setPLowStockThreshold(String(p.lowStockThreshold ?? 5));
     setPImageUrl(p.imageUrl);
     setPIndications(p.indications.join(', '));
     setPUsage(p.usageGuide);
+    setPUsageYo(p.usageGuideYo ?? '');
     setPDesc(p.description);
+    setPDescYo(p.descriptionYo ?? '');
     setPFeatured(p.featured);
     setPTrending(p.trending);
   }
@@ -292,15 +366,21 @@ export function AdminPortal({
 
     const payload = {
       name: pName,
+      nameYo: pNameYo || undefined,
       subtitle: pSubtitle || undefined,
+      subtitleYo: pSubtitleYo || undefined,
       category: pCategory,
       price: Number(pPrice),
+      costPrice: Number(pCostPrice) || 0,
       sizeLabel: pSize,
       stockCount: Number(pStock),
+      lowStockThreshold: Number(pLowStockThreshold) || 5,
       imageUrl: pImageUrl,
       indications: pIndications,
       usageGuide: pUsage,
+      usageGuideYo: pUsageYo || undefined,
       description: pDesc,
+      descriptionYo: pDescYo || undefined,
       featured: pFeatured,
       trending: pTrending,
       active: true,
@@ -333,6 +413,104 @@ export function AdminPortal({
     }
   }
 
+  async function handleCreateCategory(e: FormEvent) {
+    e.preventDefault();
+    if (!adminToken) return;
+    setSavingCategory(true);
+    try {
+      const res = await fetch('/api/admin/categories', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          name: catName,
+          nameYo: catNameYo || undefined,
+          description: catDesc || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionBanner(data.error || 'Failed to create category.');
+        return;
+      }
+      setCatName('');
+      setCatNameYo('');
+      setCatDesc('');
+      setActionBanner(`Category "${data.name}" added and synced to storefront filters.`);
+      await fetchOverview();
+      onCatalogMutated();
+    } catch {
+      setActionBanner('Network error creating category.');
+    } finally {
+      setSavingCategory(false);
+    }
+  }
+
+  async function handleToggleCategoryActive(cat: CategoryItem) {
+    if (!adminToken) return;
+    const res = await fetch(`/api/admin/categories/${cat.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ active: !cat.active }),
+    });
+    if (res.ok) {
+      setActionBanner(`Category "${cat.name}" ${cat.active ? 'hidden' : 'activated'}.`);
+      await fetchOverview();
+      onCatalogMutated();
+    }
+  }
+
+  async function handleDeleteCategory(cat: CategoryItem) {
+    if (!adminToken) return;
+    const res = await fetch(`/api/admin/categories/${cat.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    if (res.ok) {
+      setActionBanner(`Category "${cat.name}" removed.`);
+      await fetchOverview();
+      onCatalogMutated();
+    }
+  }
+
+  async function handleSubmitStockAdjust(e: FormEvent) {
+    e.preventDefault();
+    if (!adminToken || !stockAdjustProduct) return;
+    const delta = Math.round(Number(stockDelta));
+    if (!Number.isFinite(delta) || delta === 0) {
+      setActionBanner('Enter a non-zero quantity adjustment (e.g. 10 or -2).');
+      return;
+    }
+    const res = await fetch(`/api/admin/products/${stockAdjustProduct.id}/stock`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        delta,
+        reason: delta > 0 ? 'restock' : 'manual_adjustment',
+        note: stockNote.trim() || undefined,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setActionBanner(data.error || 'Stock update failed.');
+      return;
+    }
+    setActionBanner(
+      `${stockAdjustProduct.name} stock updated (${delta > 0 ? `+${delta}` : delta}) → ${data.product.stockCount} units.`
+    );
+    setStockAdjustProduct(null);
+    await fetchOverview();
+    onCatalogMutated();
+  }
+
   async function handleDeleteProduct(id: string) {
     if (!adminToken) return;
     const res = await fetch(`/api/admin/products/${id}`, {
@@ -357,7 +535,39 @@ export function AdminPortal({
       body: JSON.stringify({ status }),
     });
     if (res.ok) {
-      setActionBanner(`Order updated to ${status}.`);
+      setActionBanner(`Order updated to ${status} (status timeline & push alerts synced).`);
+      await fetchOverview();
+      onCatalogMutated();
+    }
+  }
+
+  function openWaybillEditor(order: Order) {
+    setEditingOrderWaybill(order);
+    setWCourier(order.courierName ?? 'GIG Logistics');
+    setWNumber(order.waybillNumber ?? '');
+    setWEta(order.estimatedDeliveryEta ?? '');
+    setWNote('');
+  }
+
+  async function handleSaveOrderWaybill(e: FormEvent) {
+    e.preventDefault();
+    if (!adminToken || !editingOrderWaybill) return;
+    const res = await fetch(`/api/admin/orders/${editingOrderWaybill.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        courierName: wCourier,
+        waybillNumber: wNumber,
+        estimatedDeliveryEta: wEta,
+        note: wNote || undefined,
+      }),
+    });
+    if (res.ok) {
+      setActionBanner(`Waybill & courier updated for ${editingOrderWaybill.trackingCode}.`);
+      setEditingOrderWaybill(null);
       await fetchOverview();
     }
   }
@@ -564,10 +774,13 @@ export function AdminPortal({
     );
   }
 
+  const lowStockProducts = overview ? computeLowStockProducts(overview.products) : [];
+  const modalPrintActive = Boolean(printingOrder || qrModalOpen);
+
   return (
     <div className="flex min-h-screen bg-[#F8FAFC] text-slate-900">
       {/* 240px Sidebar */}
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white md:flex">
+      <aside className="no-print hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white md:flex">
         <div className="border-b border-slate-200 px-5 py-4">
           <p className="font-display text-base font-semibold text-[#143326]">Supreme Talented</p>
           <p className="mt-0.5 text-xs text-slate-500">Operations Console</p>
@@ -575,12 +788,13 @@ export function AdminPortal({
 
         <nav aria-label="Admin navigation" className="flex-1 space-y-1 p-3">
           {[
-            { id: 'overview', label: 'Overview & Analytics', icon: LayoutDashboard },
-            { id: 'products', label: 'Products & Storage', icon: Package },
+            { id: 'overview', label: 'Overview & Profit', icon: LayoutDashboard },
+            { id: 'products', label: 'Products & Inventory', icon: Package },
             { id: 'orders', label: 'Orders & Dispatch', icon: Truck },
+            { id: 'customers', label: 'Customers CRM', icon: Users },
             { id: 'consultations', label: 'Consultations', icon: MessageSquare },
             { id: 'content', label: 'Delivery & Settings', icon: Settings },
-            { id: 'mobile', label: 'Mobile APK & Sync', icon: Smartphone },
+            { id: 'launch', label: 'Push, SEO & Handover', icon: Rocket },
           ].map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -620,7 +834,7 @@ export function AdminPortal({
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3.5">
+        <header className="no-print flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3.5">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -657,8 +871,8 @@ export function AdminPortal({
         </header>
 
         {/* Mobile Tab Bar */}
-        <div className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 md:hidden">
-          {(['overview', 'products', 'orders', 'consultations', 'content', 'mobile'] as AdminTab[]).map(
+        <div className="no-print flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 md:hidden">
+          {(['overview', 'products', 'orders', 'customers', 'consultations', 'content', 'launch'] as AdminTab[]).map(
             (tab) => (
               <button
                 key={tab}
@@ -674,9 +888,9 @@ export function AdminPortal({
           )}
         </div>
 
-        <main className="flex-1 p-6">
+        <main className={`flex-1 p-6 ${modalPrintActive ? 'no-print' : ''}`}>
           {actionBanner && (
-            <div role="status" className="mb-5 flex items-center justify-between gap-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
+            <div role="status" className="no-print mb-5 flex items-center justify-between gap-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{actionBanner}</span>
@@ -698,22 +912,47 @@ export function AdminPortal({
               {/* TAB: OVERVIEW & ANALYTICS */}
               {activeTab === 'overview' && (
                 <div className="space-y-6">
+                  {lowStockProducts.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+                      <div className="flex items-center gap-2.5">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                        <div>
+                          <span className="font-semibold">
+                            Low-Stock Alert ({lowStockProducts.length}):
+                          </span>{' '}
+                          {lowStockProducts
+                            .map((p) => `${p.name} (${p.stockCount} left)`)
+                            .join(' · ')}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('products')}
+                        className="rounded border border-amber-400 bg-white px-3 py-1 font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                      >
+                        Restock Now
+                      </button>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <div className="rounded-lg border border-slate-200 bg-white p-5">
-                      <p className="text-xs font-medium text-slate-500">Gross Revenue</p>
+                      <p className="text-xs font-medium text-slate-500">Gross Revenue & Profit</p>
                       <p className="mt-2 font-mono-num text-2xl font-semibold text-slate-900">
                         {formatNaira(overview.analytics.totalRevenue)}
                       </p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {overview.analytics.totalOrders} total orders
+                      <p className="mt-1 text-xs font-medium text-emerald-700">
+                        Net Profit: {formatNaira(overview.analytics.totalProfit)} ({overview.analytics.profitMarginPercent}% margin)
                       </p>
                     </div>
                     <div className="rounded-lg border border-slate-200 bg-white p-5">
-                      <p className="text-xs font-medium text-slate-500">Pending Dispatch</p>
+                      <p className="text-xs font-medium text-slate-500">Dispatch & Stock Health</p>
                       <p className="mt-2 font-mono-num text-2xl font-semibold text-slate-900">
                         {overview.analytics.pendingOrders}
                       </p>
-                      <p className="mt-1 text-xs text-slate-500">Orders awaiting shipment</p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Pending dispatch · {overview.analytics.lowStockCount} low stock
+                      </p>
                     </div>
                     <div className="rounded-lg border border-slate-200 bg-white p-5">
                       <p className="text-xs font-medium text-slate-500">Storefront & Mobile Views</p>
@@ -725,13 +964,13 @@ export function AdminPortal({
                       </p>
                     </div>
                     <div className="rounded-lg border border-slate-200 bg-white p-5">
-                      <p className="text-xs font-medium text-slate-500">Customer Rating & Queue</p>
+                      <p className="text-xs font-medium text-slate-500">Customer Rating & CRM</p>
                       <p className="mt-2 flex items-center gap-1.5 font-mono-num text-2xl font-semibold text-slate-900">
                         <span>{overview.analytics.averageRating.toFixed(1)}</span>
                         <Star className="h-5 w-5 fill-[#C89342] text-[#C89342]" aria-hidden="true" />
                       </p>
                       <p className="mt-1 text-xs text-slate-500">
-                        {overview.analytics.totalReviews} reviews · {overview.analytics.totalConsultations} consultations
+                        {overview.customers.length} profiles · {overview.analytics.totalReviews} reviews
                       </p>
                     </div>
                   </div>
@@ -743,31 +982,37 @@ export function AdminPortal({
 
                     <div className="rounded-lg border border-slate-200 bg-white p-5 lg:col-span-5">
                       <div className="flex items-center justify-between">
-                        <h2 className="text-sm font-semibold text-slate-900">Revenue by Category</h2>
+                        <h2 className="text-sm font-semibold text-slate-900">Revenue & Profit by Category</h2>
                         <BarChart3 className="h-4 w-4 text-slate-400" aria-hidden="true" />
                       </div>
-                      <table className="mt-4 w-full text-left text-sm">
-                        <thead className="border-b border-slate-200 text-xs text-slate-500">
-                          <tr>
-                            <th className="py-2">Category</th>
-                            <th className="py-2 text-right">Units</th>
-                            <th className="py-2 text-right">Revenue</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {overview.analytics.revenueByCategory.map((row) => (
-                            <tr key={row.category}>
-                              <td className="py-2.5 font-medium text-slate-800">{row.category}</td>
-                              <td className="py-2.5 text-right font-mono-num text-slate-600">
-                                {row.units}
-                              </td>
-                              <td className="py-2.5 text-right font-mono-num font-semibold text-slate-900">
-                                {formatNaira(row.revenue)}
-                              </td>
+                      <div className="overflow-x-auto">
+                        <table className="mt-4 w-full text-left text-xs">
+                          <thead className="border-b border-slate-200 text-slate-500">
+                            <tr>
+                              <th className="py-2 pr-2">Category</th>
+                              <th className="py-2 px-1 text-right">Units</th>
+                              <th className="py-2 px-1 text-right">Revenue</th>
+                              <th className="py-2 pl-1 text-right">Profit</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {overview.analytics.revenueByCategory.map((row) => (
+                              <tr key={row.category}>
+                                <td className="py-2.5 pr-2 font-medium text-slate-800">{row.category}</td>
+                                <td className="py-2.5 px-1 text-right font-mono-num text-slate-600">
+                                  {row.units}
+                                </td>
+                                <td className="py-2.5 px-1 text-right font-mono-num text-slate-700">
+                                  {formatNaira(row.revenue)}
+                                </td>
+                                <td className="py-2.5 pl-1 text-right font-mono-num font-semibold text-emerald-700">
+                                  {formatNaira(row.profit)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   </div>
 
@@ -846,27 +1091,127 @@ export function AdminPortal({
                 </div>
               )}
 
-              {/* TAB: PRODUCTS & IMAGE STORAGE */}
+              {/* TAB: PRODUCTS, DYNAMIC CATEGORIES, PROFIT & INVENTORY */}
               {activeTab === 'products' && (
                 <div className="space-y-6">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <h2 className="text-lg font-semibold text-slate-900">
-                        Herbal Product Catalog
+                        Herbal Catalog, Categories & Inventory
                       </h2>
                       <p className="text-xs text-slate-500">
                         Changes save to {overview.storageMode === 'supabase' ? 'Supabase DB & Storage' : 'backend database'} and sync live to web + Android APK/AAB.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={openNewProductEditor}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-[#143326] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1B4332] cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Add New Remedy
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQrInitialTargetId(overview.products[0]?.id);
+                          setQrModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <QrCode className="h-4 w-4" />
+                        QR Sticker Studio
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowCategoryManager((prev) => !prev)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <FolderPlus className="h-4 w-4" />
+                        {showCategoryManager ? 'Hide Categories' : `Categories (${overview.categories.length})`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openNewProductEditor}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#143326] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1B4332] cursor-pointer"
+                      >
+                        <Plus className="h-4 w-4" />
+                        Add New Remedy
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Dynamic Admin-Managed Categories */}
+                  {showCategoryManager && (
+                    <div className="rounded-lg border border-slate-200 bg-white p-6 space-y-4">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">
+                          Dynamic Storefront & App Categories
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Categories added here appear immediately in storefront tabs, product forms, and consultation focus options.
+                        </p>
+                      </div>
+
+                      <form onSubmit={handleCreateCategory} className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Category name (e.g. Women Wellness)"
+                          value={catName}
+                          onChange={(e) => setCatName(e.target.value)}
+                          className="rounded-md border border-slate-300 px-3 py-2 text-xs"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Yoruba label (e.g. Ìlera Obìnrin)"
+                          value={catNameYo}
+                          onChange={(e) => setCatNameYo(e.target.value)}
+                          className="rounded-md border border-slate-300 px-3 py-2 text-xs"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Short description"
+                          value={catDesc}
+                          onChange={(e) => setCatDesc(e.target.value)}
+                          className="rounded-md border border-slate-300 px-3 py-2 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          disabled={savingCategory}
+                          className="rounded-md bg-[#143326] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1B4332] cursor-pointer"
+                        >
+                          {savingCategory ? 'Adding...' : 'Add Category'}
+                        </button>
+                      </form>
+
+                      <div className="divide-y divide-slate-100 rounded-md border border-slate-200">
+                        {overview.categories.map((cat) => (
+                          <div key={cat.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                            <div>
+                              <span className="font-semibold text-slate-900">{cat.name}</span>
+                              {cat.nameYo && <span className="ml-2 text-slate-500">({cat.nameYo})</span>}
+                              {cat.description && <p className="text-slate-500">{cat.description}</p>}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleCategoryActive(cat)}
+                                className={`rounded border px-2.5 py-1 font-semibold cursor-pointer ${
+                                  cat.active
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                    : 'border-slate-200 bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {cat.active ? 'Visible' : 'Hidden'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteCategory(cat)}
+                                aria-label={`Delete category ${cat.name}`}
+                                className="rounded border border-red-200 px-2 py-1 text-red-700 hover:bg-red-50 cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {editingProduct && (
                     <form
@@ -886,10 +1231,10 @@ export function AdminPortal({
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
                         <div>
                           <label htmlFor="prod-name" className="block text-xs font-semibold text-slate-700">
-                            Product Name
+                            Product Name (English)
                           </label>
                           <input
                             id="prod-name"
@@ -907,18 +1252,19 @@ export function AdminPortal({
                           <select
                             id="prod-category"
                             value={pCategory}
-                            onChange={(e) => setPCategory(e.target.value as ProductCategory)}
+                            onChange={(e) => setPCategory(e.target.value)}
                             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                           >
-                            <option value="Healing">Healing</option>
-                            <option value="Protection">Protection</option>
-                            <option value="Cleansing">Cleansing</option>
-                            <option value="Spiritual Blends">Spiritual Blends</option>
+                            {overview.categories.map((cat) => (
+                              <option key={cat.id} value={cat.name}>
+                                {cat.name}
+                              </option>
+                            ))}
                           </select>
                         </div>
                         <div>
                           <label htmlFor="prod-price" className="block text-xs font-semibold text-slate-700">
-                            Price (NGN)
+                            Selling Price (NGN)
                           </label>
                           <input
                             id="prod-price"
@@ -930,12 +1276,25 @@ export function AdminPortal({
                             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono-num text-sm"
                           />
                         </div>
+                        <div>
+                          <label htmlFor="prod-cost-price" className="block text-xs font-semibold text-slate-700">
+                            Unit Cost Price (Admin-only)
+                          </label>
+                          <input
+                            id="prod-cost-price"
+                            type="number"
+                            min={0}
+                            value={pCostPrice}
+                            onChange={(e) => setPCostPrice(e.target.value)}
+                            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono-num text-sm"
+                          />
+                        </div>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
                         <div>
                           <label htmlFor="prod-subtitle" className="block text-xs font-semibold text-slate-700">
-                            Subtitle
+                            Subtitle (English)
                           </label>
                           <input
                             id="prod-subtitle"
@@ -967,6 +1326,19 @@ export function AdminPortal({
                             min={0}
                             value={pStock}
                             onChange={(e) => setPStock(e.target.value)}
+                            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono-num text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="prod-low-stock" className="block text-xs font-semibold text-slate-700">
+                            Low-Stock Alert Threshold
+                          </label>
+                          <input
+                            id="prod-low-stock"
+                            type="number"
+                            min={0}
+                            value={pLowStockThreshold}
+                            onChange={(e) => setPLowStockThreshold(e.target.value)}
                             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono-num text-sm"
                           />
                         </div>
@@ -1012,30 +1384,89 @@ export function AdminPortal({
                         </div>
                       </div>
 
-                      <div>
-                        <label htmlFor="prod-desc" className="block text-xs font-semibold text-slate-700">
-                          Description
-                        </label>
-                        <textarea
-                          id="prod-desc"
-                          rows={2}
-                          value={pDesc}
-                          onChange={(e) => setPDesc(e.target.value)}
-                          className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
-                        />
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div>
+                          <label htmlFor="prod-desc" className="block text-xs font-semibold text-slate-700">
+                            Description (English)
+                          </label>
+                          <textarea
+                            id="prod-desc"
+                            rows={2}
+                            value={pDesc}
+                            onChange={(e) => setPDesc(e.target.value)}
+                            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="prod-usage" className="block text-xs font-semibold text-slate-700">
+                            Usage & Dosage Guidance (English)
+                          </label>
+                          <textarea
+                            id="prod-usage"
+                            rows={2}
+                            value={pUsage}
+                            onChange={(e) => setPUsage(e.target.value)}
+                            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+                          />
+                        </div>
                       </div>
 
-                      <div>
-                        <label htmlFor="prod-usage" className="block text-xs font-semibold text-slate-700">
-                          Usage & Dosage Guidance
-                        </label>
-                        <input
-                          id="prod-usage"
-                          type="text"
-                          value={pUsage}
-                          onChange={(e) => setPUsage(e.target.value)}
-                          className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
-                        />
+                      {/* Yoruba Bilingual Translation Fields */}
+                      <div className="rounded-md border border-slate-200 bg-slate-50 p-4 space-y-3">
+                        <p className="text-xs font-semibold text-[#143326]">
+                          Yoruba Translation Fields (Optional — displays when customer toggles YO)
+                        </p>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div>
+                            <label htmlFor="prod-name-yo" className="block text-xs font-medium text-slate-700">
+                              Product Name (Yoruba)
+                            </label>
+                            <input
+                              id="prod-name-yo"
+                              type="text"
+                              value={pNameYo}
+                              onChange={(e) => setPNameYo(e.target.value)}
+                              placeholder="e.g. Àgbo HypertesB Imodoye"
+                              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="prod-subtitle-yo" className="block text-xs font-medium text-slate-700">
+                              Subtitle (Yoruba)
+                            </label>
+                            <input
+                              id="prod-subtitle-yo"
+                              type="text"
+                              value={pSubtitleYo}
+                              onChange={(e) => setPSubtitleYo(e.target.value)}
+                              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="prod-desc-yo" className="block text-xs font-medium text-slate-700">
+                              Description (Yoruba)
+                            </label>
+                            <textarea
+                              id="prod-desc-yo"
+                              rows={2}
+                              value={pDescYo}
+                              onChange={(e) => setPDescYo(e.target.value)}
+                              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="prod-usage-yo" className="block text-xs font-medium text-slate-700">
+                              Usage Guidance (Yoruba)
+                            </label>
+                            <textarea
+                              id="prod-usage-yo"
+                              rows={2}
+                              value={pUsageYo}
+                              onChange={(e) => setPUsageYo(e.target.value)}
+                              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                            />
+                          </div>
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
@@ -1068,6 +1499,62 @@ export function AdminPortal({
                     </form>
                   )}
 
+                  {/* Quick Stock Restock / Adjustment Bar */}
+                  {stockAdjustProduct && (
+                    <form
+                      onSubmit={handleSubmitStockAdjust}
+                      className="flex flex-wrap items-end justify-between gap-3 rounded-lg border border-[#143326]/25 bg-emerald-50/50 p-4"
+                    >
+                      <div className="min-w-[180px]">
+                        <p className="text-xs font-semibold text-[#143326]">
+                          Adjust Stock: {stockAdjustProduct.name}
+                        </p>
+                        <p className="text-xs text-slate-600">
+                          Current stock: <span className="font-mono-num font-semibold">{stockAdjustProduct.stockCount}</span> units
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700">
+                            Qty Change (+/-)
+                          </label>
+                          <input
+                            type="number"
+                            required
+                            value={stockDelta}
+                            onChange={(e) => setStockDelta(e.target.value)}
+                            className="mt-1 w-24 rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono-num text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700">
+                            Audit Note
+                          </label>
+                          <input
+                            type="text"
+                            value={stockNote}
+                            onChange={(e) => setStockNote(e.target.value)}
+                            placeholder="e.g. Fresh Ogbomoso batch"
+                            className="mt-1 w-52 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          className="rounded bg-[#143326] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1B4332] cursor-pointer"
+                        >
+                          Apply Stock Update
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStockAdjustProduct(null)}
+                          className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
                     <table className="w-full text-left text-sm">
                       <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -1075,47 +1562,147 @@ export function AdminPortal({
                           <th className="px-4 py-3">Product</th>
                           <th className="px-4 py-3">Category</th>
                           <th className="px-4 py-3 text-right">Price</th>
+                          <th className="px-4 py-3 text-right">Cost / Margin</th>
                           <th className="px-4 py-3 text-right">Stock</th>
                           <th className="px-4 py-3 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {overview.products.map((product) => (
-                          <tr key={product.id} className="hover:bg-slate-50/60">
-                            <td className="px-4 py-3">
-                              <p className="font-semibold text-slate-900">{product.name}</p>
-                              <p className="text-xs text-slate-500">{product.sizeLabel}</p>
-                            </td>
-                            <td className="px-4 py-3 text-slate-600">{product.category}</td>
-                            <td className="px-4 py-3 text-right font-mono-num font-semibold">
-                              {formatNaira(product.price)}
-                            </td>
-                            <td className="px-4 py-3 text-right font-mono-num text-slate-700">
-                              {product.stockCount}
-                            </td>
-                            <td className="px-4 py-3 text-right">
-                              <div className="inline-flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditProductEditor(product)}
-                                  className="rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        {overview.products.map((product) => {
+                          const unitCost = product.costPrice ?? Math.round(product.price * 0.5);
+                          const unitProfit = Math.max(0, product.price - unitCost);
+                          const isLow = product.stockCount <= (product.lowStockThreshold ?? 5);
+                          return (
+                            <tr key={product.id} className="hover:bg-slate-50/60">
+                              <td className="px-4 py-3">
+                                <p className="font-semibold text-slate-900">{product.name}</p>
+                                <p className="text-xs text-slate-500">
+                                  {product.sizeLabel}
+                                  {product.nameYo ? ` · YO: ${product.nameYo}` : ''}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3 text-slate-600">{product.category}</td>
+                              <td className="px-4 py-3 text-right font-mono-num font-semibold">
+                                {formatNaira(product.price)}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono-num text-xs">
+                                <span className="text-slate-500">{formatNaira(unitCost)}</span>
+                                <span className="block font-semibold text-emerald-700">
+                                  +{formatNaira(unitProfit)}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono-num">
+                                <span
+                                  className={`inline-flex rounded border px-2 py-0.5 text-xs font-semibold ${
+                                    isLow
+                                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                      : 'border-slate-200 bg-slate-50 text-slate-700'
+                                  }`}
                                 >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteProduct(product.id)}
-                                  aria-label={`Delete ${product.name}`}
-                                  className="rounded border border-red-200 p-1.5 text-red-700 hover:bg-red-50 cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                                  {product.stockCount}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setStockAdjustProduct(product);
+                                      setStockDelta('10');
+                                    }}
+                                    className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                                  >
+                                    +Stock
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setQrInitialTargetId(product.id);
+                                      setQrModalOpen(true);
+                                    }}
+                                    title="QR Bottle Sticker"
+                                    aria-label={`QR sticker for ${product.name}`}
+                                    className="rounded border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    <QrCode className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditProductEditor(product)}
+                                    className="rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteProduct(product.id)}
+                                    aria-label={`Delete ${product.name}`}
+                                    className="rounded border border-red-200 p-1.5 text-red-700 hover:bg-red-50 cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
+                  </div>
+
+                  {/* Inventory Audit Trail */}
+                  <div className="rounded-lg border border-slate-200 bg-white p-5">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">Inventory Audit Trail</h3>
+                        <p className="text-xs text-slate-500">
+                          Tracks manual restocks and automatic unit deductions when orders are Confirmed.
+                        </p>
+                      </div>
+                      <span className="font-mono-num text-xs text-slate-500">
+                        {overview.inventoryLogs.length} records
+                      </span>
+                    </div>
+                    {overview.inventoryLogs.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-slate-500">
+                        No stock movements recorded yet.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="mt-2 w-full text-left text-xs">
+                          <thead className="border-b border-slate-200 text-slate-500">
+                            <tr>
+                              <th className="py-2 pr-3">Product</th>
+                              <th className="py-2 pr-3">Reason</th>
+                              <th className="py-2 pr-3 text-right">Change</th>
+                              <th className="py-2 pr-3 text-right">Stock After</th>
+                              <th className="py-2">Note</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {overview.inventoryLogs.slice(0, 15).map((log) => (
+                              <tr key={log.id}>
+                                <td className="py-2 pr-3 font-medium text-slate-800">{log.productName}</td>
+                                <td className="py-2 pr-3 capitalize text-slate-600">
+                                  {log.reason.replace(/_/g, ' ')}
+                                </td>
+                                <td
+                                  className={`py-2 pr-3 text-right font-mono-num font-semibold ${
+                                    log.delta > 0 ? 'text-emerald-700' : 'text-amber-700'
+                                  }`}
+                                >
+                                  {log.delta > 0 ? `+${log.delta}` : log.delta}
+                                </td>
+                                <td className="py-2 pr-3 text-right font-mono-num text-slate-700">
+                                  {log.newStock}
+                                </td>
+                                <td className="py-2 text-slate-500">{log.note ?? '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1123,37 +1710,120 @@ export function AdminPortal({
               {/* TAB: ORDERS & DISPATCH */}
               {activeTab === 'orders' && (
                 <div className="space-y-4">
-                  <h2 className="text-lg font-semibold text-slate-900">Orders & Dispatch Pipeline</h2>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-lg font-semibold text-slate-900">Orders & Dispatch Pipeline</h2>
+                      <p className="text-xs text-slate-500">
+                        Confirming an order deducts stock automatically; status updates trigger Web Push & Android FCM alerts.
+                      </p>
+                    </div>
+                  </div>
+
+                  {editingOrderWaybill && (
+                    <form
+                      onSubmit={handleSaveOrderWaybill}
+                      className="rounded-lg border border-[#143326]/25 bg-white p-5 space-y-3"
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                        <p className="text-sm font-semibold text-[#143326]">
+                          Dispatch & Waybill Details — {editingOrderWaybill.trackingCode} ({editingOrderWaybill.customerName})
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setEditingOrderWaybill(null)}
+                          className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700">Courier Name</label>
+                          <input
+                            type="text"
+                            value={wCourier}
+                            onChange={(e) => setWCourier(e.target.value)}
+                            placeholder="e.g. GIG Logistics / DHL"
+                            className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700">Waybill Number</label>
+                          <input
+                            type="text"
+                            value={wNumber}
+                            onChange={(e) => setWNumber(e.target.value)}
+                            placeholder="e.g. GIGL-883921"
+                            className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 font-mono-num text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700">Delivery ETA</label>
+                          <input
+                            type="text"
+                            value={wEta}
+                            onChange={(e) => setWEta(e.target.value)}
+                            placeholder="e.g. 24–48 hours"
+                            className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700">Customer Note</label>
+                          <input
+                            type="text"
+                            value={wNote}
+                            onChange={(e) => setWNote(e.target.value)}
+                            placeholder="Optional tracking timeline note"
+                            className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          className="rounded-md bg-[#143326] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1B4332] cursor-pointer"
+                        >
+                          Save Courier & Waybill
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
                     <table className="w-full text-left text-sm">
                       <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                         <tr>
                           <th className="px-4 py-3">Tracking</th>
                           <th className="px-4 py-3">Customer</th>
-                          <th className="px-4 py-3">Zone</th>
+                          <th className="px-4 py-3">Zone & Waybill</th>
                           <th className="px-4 py-3 text-right">Total</th>
-                          <th className="px-4 py-3">Source</th>
                           <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {overview.orders.map((order) => (
-                          <tr key={order.id}>
-                            <td className="px-4 py-3 font-mono-num font-semibold text-slate-900">
-                              {order.trackingCode}
+                          <tr key={order.id} className="hover:bg-slate-50/60">
+                            <td className="px-4 py-3">
+                              <p className="font-mono-num font-semibold text-slate-900">
+                                {order.trackingCode}
+                              </p>
+                              <p className="text-[11px] uppercase text-slate-400">{order.source}</p>
                             </td>
                             <td className="px-4 py-3">
                               <p className="font-medium text-slate-900">{order.customerName}</p>
-                              <p className="text-xs text-slate-500">{order.customerPhone}</p>
+                              <p className="font-mono-num text-xs text-slate-500">{order.customerPhone}</p>
                             </td>
                             <td className="px-4 py-3 text-xs text-slate-600">
-                              {order.deliveryZoneName}
+                              <p>{order.deliveryZoneName}</p>
+                              {(order.courierName || order.waybillNumber) && (
+                                <p className="mt-0.5 font-mono-num text-[11px] text-[#143326]">
+                                  {order.courierName ?? 'Courier'} · {order.waybillNumber ?? 'Pending'}
+                                </p>
+                              )}
                             </td>
                             <td className="px-4 py-3 text-right font-mono-num font-semibold">
                               {formatNaira(order.total)}
-                            </td>
-                            <td className="px-4 py-3 text-xs uppercase text-slate-500">
-                              {order.source}
                             </td>
                             <td className="px-4 py-3">
                               <select
@@ -1171,6 +1841,40 @@ export function AdminPortal({
                                 ))}
                               </select>
                             </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                {(order.status === 'Pending' || order.status === 'Confirmed') && (
+                                  <a
+                                    href={buildWhatsAppPendingOrderReminderUrl(
+                                      order,
+                                      overview.settings.businessName
+                                    )}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                                  >
+                                    Remind
+                                    <ExternalLink className="h-3 w-3" />
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openWaybillEditor(order)}
+                                  className="rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                >
+                                  Waybill
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPrintingOrder(order)}
+                                  aria-label={`Print invoice or label for ${order.trackingCode}`}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                  Print
+                                </button>
+                              </div>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -1178,6 +1882,9 @@ export function AdminPortal({
                   </div>
                 </div>
               )}
+
+              {/* TAB: CUSTOMERS CRM */}
+              {activeTab === 'customers' && <AdminCustomersTab customers={overview.customers} />}
 
               {/* TAB: CONSULTATIONS */}
               {activeTab === 'consultations' && (
@@ -1439,46 +2146,40 @@ export function AdminPortal({
                 </div>
               )}
 
-              {/* TAB: MOBILE APK/AAB & SUPABASE DEPLOYMENT */}
-              {activeTab === 'mobile' && (
-                <div className="space-y-6">
-                  <div className="rounded-lg border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-slate-900">
-                      Android APK & Google Play AAB Sync Architecture
-                    </h2>
-                    <p className="mt-2 text-sm text-slate-600">
-                      Your Android application wraps this platform via Capacitor and fetches live product updates, delivery fees, FAQs, and announcements directly from the backend sync endpoint:
-                    </p>
-                    <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3 font-mono-num text-xs text-slate-800">
-                      GET {typeof window !== 'undefined' ? window.location.origin : ''}/api/mobile/bootstrap
-                    </div>
-                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div className="rounded-md border border-slate-200 p-4">
-                        <p className="text-xs font-semibold text-slate-900">GitHub Actions Build Pipeline</p>
-                        <p className="mt-1 text-xs text-slate-600">
-                          Included in <span className="font-mono-num">.github/workflows/build-android.yml</span>. Every push to <span className="font-mono-num">main</span> or release tag compiles the web bundle, syncs Capacitor Android, and outputs both <span className="font-mono-num">app-release.apk</span> and signed <span className="font-mono-num">app-release.aab</span> for Google Play Console.
-                        </p>
-                      </div>
-                      <div className="rounded-md border border-slate-200 p-4">
-                        <p className="text-xs font-semibold text-slate-900">Supabase + Vercel Production</p>
-                        <p className="mt-1 text-xs text-slate-600">
-                          Storage mode is currently{' '}
-                          <strong>
-                            {overview.storageMode === 'supabase' ? 'Supabase PostgreSQL & Storage' : 'Local Preview Storage'}
-                          </strong>
-                          . Add <span className="font-mono-num">SUPABASE_URL</span>,{' '}
-                          <span className="font-mono-num">SUPABASE_SERVICE_ROLE_KEY</span>, and run{' '}
-                          <span className="font-mono-num">supabase/schema.sql</span> to switch to cloud PostgreSQL & bucket storage automatically.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+              {/* TAB: PUSH, SEO, MOBILE APK & HANDOVER KIT */}
+              {activeTab === 'launch' && (
+                <AdminLaunchKitTab
+                  adminToken={adminToken}
+                  storageMode={overview.storageMode}
+                  settings={overview.settings}
+                  pushStats={overview.pushStats}
+                  onBanner={(msg) => setActionBanner(msg)}
+                />
               )}
             </>
           )}
         </main>
       </div>
+
+      {overview && (
+        <AdminQrStudioModal
+          open={qrModalOpen}
+          products={overview.products}
+          settings={overview.settings}
+          initialTargetId={qrInitialTargetId}
+          onClose={() => setQrModalOpen(false)}
+        />
+      )}
+
+      {overview && (
+        <PrintReceiptModal
+          order={printingOrder}
+          settings={overview.settings}
+          initialMode="receipt"
+          allowWaybillToggle={true}
+          onClose={() => setPrintingOrder(null)}
+        />
+      )}
     </div>
   );
 }
