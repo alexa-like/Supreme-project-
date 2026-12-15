@@ -1,0 +1,880 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  ConsultationStatus,
+  OrderItem,
+  OrderStatus,
+  ProductCategory,
+} from '../src/types/domain';
+import {
+  computeAnalyticsSummary,
+  computeProductRatingStats,
+  isValidPhoneInput,
+  sanitizeSlug,
+} from '../src/utils/commerce';
+import {
+  createSessionToken,
+  hashPassword,
+  verifyPassword,
+  verifyPlainEnvPassword,
+  verifySessionToken,
+} from './auth';
+import { isSupabaseConfigured, store, UPLOADS_DIR } from './store';
+
+const VALID_CATEGORIES: ProductCategory[] = [
+  'Healing',
+  'Protection',
+  'Cleansing',
+  'Spiritual Blends',
+];
+
+const VALID_ORDER_STATUSES: OrderStatus[] = [
+  'Pending',
+  'Confirmed',
+  'Dispatched',
+  'Delivered',
+  'Cancelled',
+];
+
+const VALID_CONSULTATION_STATUSES: ConsultationStatus[] = [
+  'New',
+  'Reviewed',
+  'Scheduled',
+  'Completed',
+];
+
+function isSafeMediaUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/src/') || trimmed.startsWith('/uploads/') || trimmed.startsWith('/')) {
+    return !trimmed.startsWith('//');
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function getBearerToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  return header.slice('Bearer '.length).trim();
+}
+
+function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  const token = getBearerToken(req);
+  const payload = verifySessionToken(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Unauthorized: Admin session required.' });
+    return;
+  }
+  (req as Request & { adminEmail?: string }).adminEmail = payload.email;
+  next();
+}
+
+export function createExpressApp() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '7mb' }));
+
+  // Serve local uploaded images safely when Supabase Storage is not configured
+  app.get('/uploads/:filename', (req, res) => {
+    const cleanName = path.basename(String(req.params.filename || ''));
+    if (!cleanName || cleanName !== req.params.filename) {
+      res.status(400).json({ error: 'Invalid filename' });
+      return;
+    }
+    const target = path.resolve(UPLOADS_DIR, cleanName);
+    if (!target.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(target)) {
+      res.status(404).json({ error: 'Image not found' });
+      return;
+    }
+    res.sendFile(target);
+  });
+
+  // Health & system capability check
+  app.get('/api/health', async (_req, res) => {
+    res.json({
+      ok: true,
+      storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Public Storefront bootstrap payload
+  app.get('/api/storefront', async (_req, res) => {
+    try {
+      const [settings, products, deliveryZones, faqs, gallery, reviews] = await Promise.all([
+        store.getSettings(),
+        store.getProducts(false),
+        store.getDeliveryZones(),
+        store.getFaqs(),
+        store.getGallery(),
+        store.getReviews(),
+      ]);
+      res.json({
+        settings,
+        products,
+        deliveryZones: deliveryZones.filter((z) => z.active),
+        faqs: faqs.filter((f) => f.active),
+        gallery,
+        reviews,
+        storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
+      });
+    } catch (err) {
+      console.error('GET /api/storefront failed', err);
+      res.status(500).json({ error: 'Failed to load storefront data.' });
+    }
+  });
+
+  // Dedicated Mobile App (APK / AAB) Live Sync Bootstrap Endpoint
+  app.get('/api/mobile/bootstrap', async (_req, res) => {
+    try {
+      const [settings, products, deliveryZones, faqs, reviews] = await Promise.all([
+        store.getSettings(),
+        store.getProducts(false),
+        store.getDeliveryZones(),
+        store.getFaqs(),
+        store.getReviews(),
+      ]);
+      res.json({
+        appName: settings.businessName,
+        minSupportedVersion: settings.androidMinVersion,
+        syncTimestamp: new Date().toISOString(),
+        whatsappNumber: settings.whatsappNumber,
+        announcement: settings.announcementText,
+        categories: VALID_CATEGORIES,
+        products,
+        deliveryZones: deliveryZones.filter((z) => z.active),
+        faqs: faqs.filter((f) => f.active),
+        reviews,
+      });
+    } catch (err) {
+      console.error('GET /api/mobile/bootstrap failed', err);
+      res.status(500).json({ error: 'Failed to load mobile bootstrap.' });
+    }
+  });
+
+  app.get('/api/products', async (_req, res) => {
+    try {
+      const products = await store.getProducts(false);
+      res.json(products);
+    } catch {
+      res.status(500).json({ error: 'Failed to fetch products.' });
+    }
+  });
+
+  app.get('/api/products/:id', async (req, res) => {
+    try {
+      const product = await store.getProductById(req.params.id);
+      if (!product || !product.active) {
+        res.status(404).json({ error: 'Product not found.' });
+        return;
+      }
+      res.json(product);
+    } catch {
+      res.status(500).json({ error: 'Failed to fetch product.' });
+    }
+  });
+
+  app.get('/api/products/:id/reviews', async (req, res) => {
+    try {
+      const product = await store.getProductById(req.params.id);
+      if (!product || !product.active) {
+        res.status(404).json({ error: 'Product not found.' });
+        return;
+      }
+      const reviews = await store.getReviews(product.id);
+      const stats = computeProductRatingStats(reviews);
+      res.json({ reviews, ...stats });
+    } catch {
+      res.status(500).json({ error: 'Failed to load product reviews.' });
+    }
+  });
+
+  app.post('/api/products/:id/reviews', async (req, res) => {
+    try {
+      const product = await store.getProductById(req.params.id);
+      if (!product || !product.active) {
+        res.status(404).json({ error: 'Product not found.' });
+        return;
+      }
+
+      const body = req.body ?? {};
+      const reviewerName = String(body.reviewerName ?? '').trim();
+      const location = body.location ? String(body.location).trim().slice(0, 80) : undefined;
+      const title = body.title ? String(body.title).trim().slice(0, 100) : undefined;
+      const comment = String(body.comment ?? '').trim();
+      const rawRating = Number(body.rating);
+
+      if (reviewerName.length < 2 || reviewerName.length > 80) {
+        res.status(400).json({ error: 'Please enter your name (2–80 characters).' });
+        return;
+      }
+      if (!Number.isInteger(rawRating) || rawRating < 1 || rawRating > 5) {
+        res.status(400).json({ error: 'Please select a star rating between 1 and 5.' });
+        return;
+      }
+      if (comment.length < 8 || comment.length > 800) {
+        res.status(400).json({ error: 'Please share a testimonial between 8 and 800 characters.' });
+        return;
+      }
+
+      const created = await store.createReview({
+        productId: product.id,
+        reviewerName,
+        location: location || undefined,
+        rating: rawRating,
+        title: title || undefined,
+        comment,
+        verifiedPurchase: false,
+      });
+
+      res.status(201).json(created);
+    } catch {
+      res.status(500).json({ error: 'Failed to submit review. Please try again.' });
+    }
+  });
+
+  // Public Order Placement (server-authoritative pricing & delivery calculation)
+  app.post('/api/orders', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const customerName = String(body.customerName ?? '').trim();
+      const customerPhone = String(body.customerPhone ?? '').trim();
+      const customerEmail = body.customerEmail ? String(body.customerEmail).trim() : undefined;
+      const deliveryZoneId = String(body.deliveryZoneId ?? '').trim();
+      const deliveryAddress = String(body.deliveryAddress ?? '').trim();
+      const notes = body.notes ? String(body.notes).trim().slice(0, 500) : undefined;
+      const source = body.source === 'android' ? 'android' : 'web';
+      const paymentMethod =
+        body.paymentMethod === 'bank_transfer' || body.paymentMethod === 'pay_on_delivery'
+          ? body.paymentMethod
+          : 'whatsapp_confirm';
+
+      if (customerName.length < 2) {
+        res.status(400).json({ error: 'Please enter your full name.' });
+        return;
+      }
+      if (!isValidPhoneInput(customerPhone)) {
+        res.status(400).json({ error: 'Please enter a valid WhatsApp or phone number.' });
+        return;
+      }
+      if (deliveryAddress.length < 5) {
+        res.status(400).json({ error: 'Please enter a complete delivery address.' });
+        return;
+      }
+
+      const rawItems = Array.isArray(body.items) ? body.items : [];
+      if (rawItems.length === 0) {
+        res.status(400).json({ error: 'Your cart is empty.' });
+        return;
+      }
+
+      const [catalog, zones] = await Promise.all([
+        store.getProducts(false),
+        store.getDeliveryZones(),
+      ]);
+
+      const zone = zones.find((z) => z.id === deliveryZoneId && z.active);
+      if (!zone) {
+        res.status(400).json({ error: 'Please select a valid delivery zone.' });
+        return;
+      }
+
+      const orderItems: OrderItem[] = [];
+      let subtotal = 0;
+
+      for (const entry of rawItems) {
+        const productId = String(entry?.productId ?? '');
+        const quantity = Math.floor(Number(entry?.quantity ?? 0));
+        if (!productId || !Number.isFinite(quantity) || quantity < 1 || quantity > 50) {
+          res.status(400).json({ error: 'Invalid cart item quantity.' });
+          return;
+        }
+        const product = catalog.find((p) => p.id === productId);
+        if (!product) {
+          res.status(400).json({ error: 'One or more products are no longer available.' });
+          return;
+        }
+        const lineTotal = product.price * quantity;
+        subtotal += lineTotal;
+        orderItems.push({
+          productId: product.id,
+          productName: product.name,
+          quantity,
+          unitPrice: product.price,
+          lineTotal,
+          sizeLabel: product.sizeLabel,
+        });
+      }
+
+      const trackingCode = `ST-${crypto.randomInt(100000, 999999)}`;
+      const created = await store.createOrder({
+        trackingCode,
+        customerName,
+        customerPhone,
+        customerEmail,
+        deliveryZoneId: zone.id,
+        deliveryZoneName: zone.name,
+        deliveryAddress,
+        items: orderItems,
+        subtotal,
+        deliveryFee: zone.fee,
+        total: subtotal + zone.fee,
+        paymentMethod,
+        status: 'Pending',
+        notes,
+        source,
+      });
+
+      await store.recordAnalyticsEvent({
+        eventType: 'order_completed',
+        path: '/checkout',
+        source,
+      });
+
+      res.status(201).json(created);
+    } catch (err) {
+      console.error('POST /api/orders failed', err);
+      res.status(500).json({ error: 'Could not place order. Please try again.' });
+    }
+  });
+
+  app.get('/api/orders/track/:code', async (req, res) => {
+    try {
+      const code = String(req.params.code ?? '').trim();
+      if (!code || code.length < 4) {
+        res.status(400).json({ error: 'Enter a valid tracking code (e.g. ST-482910).' });
+        return;
+      }
+      const order = await store.findOrderByTrackingCode(code);
+      if (!order) {
+        res.status(404).json({ error: 'No order found matching that tracking code.' });
+        return;
+      }
+      // Return safe tracking summary without exposing full personal email
+      res.json({
+        trackingCode: order.trackingCode,
+        customerName: order.customerName,
+        deliveryZoneName: order.deliveryZoneName,
+        items: order.items,
+        subtotal: order.subtotal,
+        deliveryFee: order.deliveryFee,
+        total: order.total,
+        status: order.status,
+        paymentMethod: order.paymentMethod,
+        createdAt: order.createdAt,
+        updatedAt: order.updatedAt,
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to track order.' });
+    }
+  });
+
+  app.post('/api/consultations', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const customerName = String(body.customerName ?? '').trim();
+      const customerPhone = String(body.customerPhone ?? '').trim();
+      const category = String(body.category ?? 'General Wellness').trim();
+      const preferredWindow = String(body.preferredWindow ?? 'Morning (8am – 12pm)').trim();
+      const concernSummary = String(body.concernSummary ?? '').trim();
+
+      if (customerName.length < 2) {
+        res.status(400).json({ error: 'Please enter your name.' });
+        return;
+      }
+      if (!isValidPhoneInput(customerPhone)) {
+        res.status(400).json({ error: 'Please enter a valid WhatsApp or phone number.' });
+        return;
+      }
+      if (concernSummary.length < 8) {
+        res.status(400).json({ error: 'Please briefly describe what wellness support you are looking for.' });
+        return;
+      }
+
+      const safeCategory =
+        category === 'General Wellness' || VALID_CATEGORIES.includes(category as ProductCategory)
+          ? (category as ProductCategory | 'General Wellness')
+          : 'General Wellness';
+
+      const created = await store.createConsultation({
+        customerName,
+        customerPhone,
+        category: safeCategory,
+        preferredWindow,
+        concernSummary: concernSummary.slice(0, 800),
+      });
+
+      res.status(201).json(created);
+    } catch {
+      res.status(500).json({ error: 'Failed to submit consultation request.' });
+    }
+  });
+
+  app.post('/api/analytics/event', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const allowed = new Set([
+        'page_view',
+        'product_view',
+        'whatsapp_click',
+        'cart_add',
+        'order_completed',
+      ]);
+      const eventType = String(body.eventType ?? '');
+      if (!allowed.has(eventType)) {
+        res.status(400).json({ error: 'Invalid event type.' });
+        return;
+      }
+      await store.recordAnalyticsEvent({
+        eventType: eventType as 'page_view',
+        path: String(body.path ?? '/').slice(0, 120),
+        productId: body.productId ? String(body.productId).slice(0, 64) : undefined,
+        source: body.source === 'android' ? 'android' : 'web',
+      });
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to log analytics event.' });
+    }
+  });
+
+  // ==========================================
+  // SECURE ADMIN AUTHENTICATION & SESSION API
+  // ==========================================
+  app.get('/api/admin/status', async (req, res) => {
+    try {
+      const envPass = process.env.ADMIN_PASSWORD?.trim();
+      const stored = await store.getAdminCredential();
+      const token = getBearerToken(req);
+      const session = verifySessionToken(token);
+
+      res.json({
+        authenticated: Boolean(session),
+        adminEmail: session?.email ?? null,
+        needsSetup: !envPass && !stored,
+        envManaged: Boolean(envPass),
+        storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to verify admin status.' });
+    }
+  });
+
+  // One-time bootstrap claim when ADMIN_PASSWORD env var is unset and no admin credential exists yet
+  app.post('/api/admin/claim', async (req, res) => {
+    try {
+      const envPass = process.env.ADMIN_PASSWORD?.trim();
+      if (envPass) {
+        res.status(403).json({ error: 'Admin password is managed by server environment configuration.' });
+        return;
+      }
+      const existing = await store.getAdminCredential();
+      if (existing) {
+        res.status(409).json({ error: 'Admin access has already been claimed. Please sign in.' });
+        return;
+      }
+
+      const email = String(req.body?.email ?? 'adebayoyekeen6@gmail.com').trim().toLowerCase();
+      const password = String(req.body?.password ?? '');
+      if (!email.includes('@')) {
+        res.status(400).json({ error: 'Enter a valid admin email address.' });
+        return;
+      }
+      if (password.length < 8) {
+        res.status(400).json({ error: 'Password must be at least 8 characters.' });
+        return;
+      }
+
+      const hash = hashPassword(password);
+      await store.saveAdminCredential(email, hash);
+      const token = createSessionToken(email);
+      res.status(201).json({ token, adminEmail: email });
+    } catch (err) {
+      console.error('POST /api/admin/claim failed', err);
+      res.status(500).json({ error: 'Failed to initialize admin credentials.' });
+    }
+  });
+
+  app.post('/api/admin/login', async (req, res) => {
+    try {
+      const password = String(req.body?.password ?? '');
+      const emailInput = String(req.body?.email ?? 'adebayoyekeen6@gmail.com').trim().toLowerCase();
+      if (!password) {
+        res.status(400).json({ error: 'Password is required.' });
+        return;
+      }
+
+      const envPass = process.env.ADMIN_PASSWORD?.trim();
+      if (envPass) {
+        if (!verifyPlainEnvPassword(password, envPass)) {
+          res.status(401).json({ error: 'Invalid admin credentials.' });
+          return;
+        }
+        const token = createSessionToken(emailInput);
+        res.json({ token, adminEmail: emailInput });
+        return;
+      }
+
+      const stored = await store.getAdminCredential();
+      if (!stored) {
+        res.status(409).json({ error: 'Admin setup required first.', needsSetup: true });
+        return;
+      }
+
+      if (!verifyPassword(password, stored.passwordHash)) {
+        res.status(401).json({ error: 'Invalid admin password.' });
+        return;
+      }
+
+      const token = createSessionToken(stored.email);
+      res.json({ token, adminEmail: stored.email });
+    } catch {
+      res.status(500).json({ error: 'Login failed.' });
+    }
+  });
+
+  // ==========================================
+  // PROTECTED SAAS ADMIN DASHBOARD ENDPOINTS
+  // ==========================================
+  app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
+    try {
+      const [products, orders, consultations, deliveryZones, faqs, gallery, reviews, settings, events] =
+        await Promise.all([
+          store.getProducts(true),
+          store.getOrders(),
+          store.getConsultations(),
+          store.getDeliveryZones(),
+          store.getFaqs(),
+          store.getGallery(),
+          store.getReviews(),
+          store.getSettings(),
+          store.getAnalyticsEvents(),
+        ]);
+
+      const analytics = computeAnalyticsSummary(events, orders, products, consultations, reviews);
+      res.json({
+        products,
+        orders,
+        consultations,
+        deliveryZones,
+        faqs,
+        gallery,
+        reviews,
+        settings,
+        analytics,
+        storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to load admin overview.' });
+    }
+  });
+
+  app.post('/api/admin/upload', requireAdmin, async (req, res) => {
+    try {
+      const dataUrl = String(req.body?.dataUrl ?? '');
+      const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+      if (!match) {
+        res.status(400).json({ error: 'Please upload a valid PNG, JPEG, or WebP image.' });
+        return;
+      }
+      const mimeType = match[1] as 'image/png' | 'image/jpeg' | 'image/webp';
+      const buffer = Buffer.from(match[2], 'base64');
+      if (buffer.byteLength === 0 || buffer.byteLength > 4 * 1024 * 1024) {
+        res.status(400).json({ error: 'Image size must be under 4MB.' });
+        return;
+      }
+      const saved = await store.saveUploadedImage(buffer, mimeType);
+      res.status(201).json(saved);
+    } catch {
+      res.status(500).json({ error: 'Image upload failed.' });
+    }
+  });
+
+  app.post('/api/admin/products', requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const name = String(b.name ?? '').trim();
+      const subtitle = b.subtitle ? String(b.subtitle).trim() : undefined;
+      const description = String(b.description ?? '').trim();
+      const price = Number(b.price);
+      const category = String(b.category ?? 'Healing') as ProductCategory;
+      const imageUrl = String(b.imageUrl ?? '/src/assets/images/product_hypertesb_elixir_1797360491527.jpg').trim();
+      const sizeLabel = String(b.sizeLabel ?? 'Standard').trim() || 'Standard';
+      const usageGuide = String(b.usageGuide ?? '').trim();
+      const stockCount = Math.max(0, Math.floor(Number(b.stockCount ?? 20)));
+      const indications = Array.isArray(b.indications)
+        ? b.indications.map((s: unknown) => String(s).trim()).filter(Boolean)
+        : String(b.indications ?? '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+      if (name.length < 2) {
+        res.status(400).json({ error: 'Product name must be at least 2 characters.' });
+        return;
+      }
+      if (!Number.isFinite(price) || price <= 0) {
+        res.status(400).json({ error: 'Enter a valid price in Naira.' });
+        return;
+      }
+      if (!VALID_CATEGORIES.includes(category)) {
+        res.status(400).json({ error: 'Select a valid product category.' });
+        return;
+      }
+      if (!isSafeMediaUrl(imageUrl)) {
+        res.status(400).json({ error: 'Provide a valid image URL or uploaded image.' });
+        return;
+      }
+
+      const created = await store.createProduct({
+        slug: `${sanitizeSlug(name)}-${crypto.randomInt(100, 999)}`,
+        name,
+        subtitle,
+        description: description || 'Traditional Nigerian herbal wellness formulation.',
+        price,
+        category,
+        imageUrl,
+        indications,
+        usageGuide: usageGuide || 'Use as directed on packaging or message WhatsApp for guidance.',
+        sizeLabel,
+        stockCount,
+        featured: Boolean(b.featured),
+        trending: Boolean(b.trending),
+        active: b.active !== false,
+      });
+
+      res.status(201).json(created);
+    } catch {
+      res.status(500).json({ error: 'Failed to create product.' });
+    }
+  });
+
+  app.patch('/api/admin/products/:id', requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const patch: Record<string, unknown> = {};
+      if (b.name !== undefined) patch.name = String(b.name).trim();
+      if (b.subtitle !== undefined) patch.subtitle = String(b.subtitle).trim();
+      if (b.description !== undefined) patch.description = String(b.description).trim();
+      if (b.price !== undefined) {
+        const price = Number(b.price);
+        if (!Number.isFinite(price) || price <= 0) {
+          res.status(400).json({ error: 'Invalid price.' });
+          return;
+        }
+        patch.price = price;
+      }
+      if (b.category !== undefined) {
+        if (!VALID_CATEGORIES.includes(b.category)) {
+          res.status(400).json({ error: 'Invalid category.' });
+          return;
+        }
+        patch.category = b.category;
+      }
+      if (b.imageUrl !== undefined) {
+        if (!isSafeMediaUrl(String(b.imageUrl))) {
+          res.status(400).json({ error: 'Invalid image URL.' });
+          return;
+        }
+        patch.imageUrl = String(b.imageUrl).trim();
+      }
+      if (b.sizeLabel !== undefined) patch.sizeLabel = String(b.sizeLabel).trim();
+      if (b.usageGuide !== undefined) patch.usageGuide = String(b.usageGuide).trim();
+      if (b.stockCount !== undefined) patch.stockCount = Math.max(0, Math.floor(Number(b.stockCount)));
+      if (b.featured !== undefined) patch.featured = Boolean(b.featured);
+      if (b.trending !== undefined) patch.trending = Boolean(b.trending);
+      if (b.active !== undefined) patch.active = Boolean(b.active);
+      if (b.indications !== undefined) {
+        patch.indications = Array.isArray(b.indications)
+          ? b.indications.map((s: unknown) => String(s).trim()).filter(Boolean)
+          : String(b.indications)
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+      }
+
+      const updated = await store.updateProduct(req.params.id, patch);
+      if (!updated) {
+        res.status(404).json({ error: 'Product not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch {
+      res.status(500).json({ error: 'Failed to update product.' });
+    }
+  });
+
+  app.delete('/api/admin/products/:id', requireAdmin, async (req, res) => {
+    try {
+      const ok = await store.deleteProduct(req.params.id);
+      if (!ok) {
+        res.status(404).json({ error: 'Product not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to delete product.' });
+    }
+  });
+
+  app.patch('/api/admin/orders/:id', requireAdmin, async (req, res) => {
+    try {
+      const status = String(req.body?.status ?? '') as OrderStatus;
+      if (!VALID_ORDER_STATUSES.includes(status)) {
+        res.status(400).json({ error: 'Invalid order status.' });
+        return;
+      }
+      const updated = await store.updateOrderStatus(req.params.id, status);
+      if (!updated) {
+        res.status(404).json({ error: 'Order not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch {
+      res.status(500).json({ error: 'Failed to update order.' });
+    }
+  });
+
+  app.patch('/api/admin/consultations/:id', requireAdmin, async (req, res) => {
+    try {
+      const status = String(req.body?.status ?? '') as ConsultationStatus;
+      if (!VALID_CONSULTATION_STATUSES.includes(status)) {
+        res.status(400).json({ error: 'Invalid consultation status.' });
+        return;
+      }
+      const updated = await store.updateConsultationStatus(req.params.id, status);
+      if (!updated) {
+        res.status(404).json({ error: 'Consultation not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch {
+      res.status(500).json({ error: 'Failed to update consultation.' });
+    }
+  });
+
+  app.put('/api/admin/delivery-zones/:id', requireAdmin, async (req, res) => {
+    try {
+      const fee = Number(req.body?.fee);
+      const eta = String(req.body?.eta ?? '').trim();
+      const active = req.body?.active !== false;
+      if (!Number.isFinite(fee) || fee < 0) {
+        res.status(400).json({ error: 'Invalid delivery fee.' });
+        return;
+      }
+      const updated = await store.updateDeliveryZone(req.params.id, {
+        ...(eta ? { eta } : {}),
+        fee,
+        active,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Delivery zone not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch {
+      res.status(500).json({ error: 'Failed to update delivery zone.' });
+    }
+  });
+
+  app.post('/api/admin/faqs', requireAdmin, async (req, res) => {
+    try {
+      const question = String(req.body?.question ?? '').trim();
+      const answer = String(req.body?.answer ?? '').trim();
+      if (question.length < 5 || answer.length < 5) {
+        res.status(400).json({ error: 'Question and answer are required.' });
+        return;
+      }
+      const created = await store.createFaq({ question, answer });
+      res.status(201).json(created);
+    } catch {
+      res.status(500).json({ error: 'Failed to add FAQ.' });
+    }
+  });
+
+  app.delete('/api/admin/faqs/:id', requireAdmin, async (req, res) => {
+    try {
+      const ok = await store.deleteFaq(req.params.id);
+      if (!ok) {
+        res.status(404).json({ error: 'FAQ not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to delete FAQ.' });
+    }
+  });
+
+  app.post('/api/admin/gallery', requireAdmin, async (req, res) => {
+    try {
+      const title = String(req.body?.title ?? '').trim();
+      const caption = String(req.body?.caption ?? '').trim();
+      const mediaUrl = String(req.body?.mediaUrl ?? '').trim();
+      if (title.length < 2 || !isSafeMediaUrl(mediaUrl)) {
+        res.status(400).json({ error: 'Title and valid image URL are required.' });
+        return;
+      }
+      const created = await store.createGalleryItem({ title, caption, mediaUrl });
+      res.status(201).json(created);
+    } catch {
+      res.status(500).json({ error: 'Failed to add gallery item.' });
+    }
+  });
+
+  app.delete('/api/admin/gallery/:id', requireAdmin, async (req, res) => {
+    try {
+      const ok = await store.deleteGalleryItem(req.params.id);
+      if (!ok) {
+        res.status(404).json({ error: 'Gallery item not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to delete gallery item.' });
+    }
+  });
+
+  app.delete('/api/admin/reviews/:id', requireAdmin, async (req, res) => {
+    try {
+      const ok = await store.deleteReview(req.params.id);
+      if (!ok) {
+        res.status(404).json({ error: 'Review not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to delete review.' });
+    }
+  });
+
+  app.put('/api/admin/settings', requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const updated = await store.updateSettings({
+        ...(b.businessName !== undefined ? { businessName: String(b.businessName).trim() } : {}),
+        ...(b.tagline !== undefined ? { tagline: String(b.tagline).trim() } : {}),
+        ...(b.contactAddress !== undefined ? { contactAddress: String(b.contactAddress).trim() } : {}),
+        ...(b.contactEmail !== undefined ? { contactEmail: String(b.contactEmail).trim() } : {}),
+        ...(b.contactPhone !== undefined ? { contactPhone: String(b.contactPhone).trim() } : {}),
+        ...(b.whatsappNumber !== undefined ? { whatsappNumber: String(b.whatsappNumber).trim() } : {}),
+        ...(b.businessHours !== undefined ? { businessHours: String(b.businessHours).trim() } : {}),
+        ...(b.sundayHours !== undefined ? { sundayHours: String(b.sundayHours).trim() } : {}),
+        ...(b.googlePlaceId !== undefined ? { googlePlaceId: String(b.googlePlaceId).trim() } : {}),
+        ...(b.googleReviewsEnabled !== undefined ? { googleReviewsEnabled: Boolean(b.googleReviewsEnabled) } : {}),
+        ...(b.androidMinVersion !== undefined ? { androidMinVersion: String(b.androidMinVersion).trim() } : {}),
+        ...(b.announcementText !== undefined ? { announcementText: String(b.announcementText).trim() } : {}),
+      });
+      res.json(updated);
+    } catch {
+      res.status(500).json({ error: 'Failed to update settings.' });
+    }
+  });
+
+  return app;
+}

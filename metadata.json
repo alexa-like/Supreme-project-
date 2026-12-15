@@ -1,0 +1,6 @@
+{
+  "name": "Supreme Talented Spiritual Home",
+  "description": "Traditional Nigerian herbal wellness storefront, customer order & consultation portal, and SaaS operations dashboard for Supreme Talented Spiritual Home (Ogbomoso, Oyo State).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Supreme Talented Spiritual Home">
+  <rect width="512" height="512" rx="96" fill="#143326" />
+  <circle cx="256" cy="256" r="168" fill="none" stroke="#C89342" stroke-width="10" opacity="0.85" />
+  <path d="M256 124 C205 186 184 242 200 304 C212 346 256 382 256 382 C256 382 300 346 312 304 C328 242 307 186 256 124 Z" fill="#FAF8F4" />
+  <path d="M256 164 L256 356 M256 226 L218 198 M256 266 L296 234 M256 306 L220 278" stroke="#143326" stroke-width="12" stroke-linecap="round" fill="none" />
+  <circle cx="256" cy="124" r="12" fill="#C89342" />
+</svg>
