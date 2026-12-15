@@ -1,4 +1,4 @@
-import { createExpressApp } from '../server/app';
+import { createExpressApp } from './app';
 
 const app = createExpressApp();
 
