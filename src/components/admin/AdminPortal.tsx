@@ -245,9 +245,9 @@ export function AdminPortal({
     } catch {
       setStatusInfo(null);
       setAuthError(
-        standaloneMode || isCapacitorNative()
-          ? 'Unable to reach Supreme Talented backend. Verify your live Vercel URL below.'
-          : 'Unable to check admin server status.'
+        getApiBaseUrl()
+          ? 'Unable to reach Supreme Talented backend. Check your internet connection and try again.'
+          : 'Unable to reach Supreme Talented backend. Verify your live Vercel URL below.'
       );
     }
   }, [adminToken, standaloneMode]);
@@ -730,7 +730,7 @@ export function AdminPortal({
     const needsSetup = statusInfo?.needsSetup ?? false;
     const isNativeOrStandalone = standaloneMode || isCapacitorNative();
     const shouldShowServerCard =
-      isNativeOrStandalone && (!statusInfo || showServerConfig || !getApiBaseUrl());
+      isNativeOrStandalone && (showServerConfig || !getApiBaseUrl());
 
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 py-12">

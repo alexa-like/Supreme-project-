@@ -1,11 +1,16 @@
 const BACKEND_URL_STORAGE_KEY = 'sts_backend_url';
-const ENV_API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
 
 export function normalizeBackendUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
   if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   return `https://${trimmed}`;
+}
+
+const ENV_API_BASE = normalizeBackendUrl(import.meta.env.VITE_API_BASE_URL ?? '');
+
+export function hasBakedBackendUrl(): boolean {
+  return Boolean(ENV_API_BASE);
 }
 
 export function isCapacitorNative(): boolean {

@@ -46,10 +46,16 @@ jobs:
       - name: Build isolated Admin static bundle
         env:
           CAPACITOR_BUILD: 'true'
-          VITE_API_BASE_URL: ${{ github.event.inputs.backend_url || vars.BACKEND_API_URL || '' }}
+          VITE_API_BASE_URL: ${{ github.event.inputs.backend_url || secrets.BACKEND_API_URL || vars.BACKEND_API_URL || secrets.VITE_API_BASE_URL || vars.VITE_API_BASE_URL || secrets.VERCEL_BACKEND_URL || vars.VERCEL_BACKEND_URL || '' }}
           VITE_APP_VERSION_CODE: ${{ github.run_number }}
           VITE_APP_VERSION_NAME: 1.0.${{ github.run_number }}
-        run: npm run build:admin
+        run: |
+          if [ -z "$VITE_API_BASE_URL" ]; then
+            echo "::warning::BACKEND_API_URL secret/variable is not set; Admin app will prompt for server URL on first launch."
+          else
+            echo "Baking live Vercel backend URL into Admin APK."
+          fi
+          npm run build:admin
 
       - name: Generate and sync standalone Admin Android project
         env:
