@@ -41,6 +41,7 @@ import {
   normalizeWhatsAppNumber,
 } from '../../utils/commerce';
 import { pickLocalized, STOREFRONT_COPY } from '../../utils/i18n';
+import { apiUrl, mediaUrl } from '../../utils/api';
 import { subscribeToWebPush } from '../../utils/pushClient';
 import { PWAInstallButton } from '../PWAInstallButton';
 import type { CartEntry } from './CartDrawer';
@@ -67,7 +68,6 @@ interface StorefrontViewProps {
   onReorderOrder: (order: Partial<Order>) => void;
   onPrintOrder: (order: Partial<Order>) => void;
   onSelectProduct: (product: Product) => void;
-  onOpenAdmin: () => void;
   onWhatsAppClick: (productId?: string) => void;
   trackedOrderCode?: string;
 }
@@ -86,7 +86,7 @@ function ProductCardImage({ src, alt }: { src: string; alt: string }) {
 
   return (
     <img
-      src={src}
+      src={mediaUrl(src)}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
@@ -116,7 +116,6 @@ export function StorefrontView({
   onReorderOrder,
   onPrintOrder,
   onSelectProduct,
-  onOpenAdmin,
   onWhatsAppClick,
   trackedOrderCode,
 }: StorefrontViewProps) {
@@ -170,7 +169,7 @@ export function StorefrontView({
     setTrackInput(trackedOrderCode);
     setTrackerTab('code');
     setTrackingLoading(true);
-    fetch(`/api/orders/track/${encodeURIComponent(trackedOrderCode)}`)
+    fetch(apiUrl(`/api/orders/track/${encodeURIComponent(trackedOrderCode)}`))
       .then(async (res) => {
         const data = await res.json();
         if (res.ok) {
@@ -212,7 +211,7 @@ export function StorefrontView({
     setTrackedOrder(null);
     setPushMessage(null);
     try {
-      const res = await fetch(`/api/orders/track/${encodeURIComponent(code)}`);
+      const res = await fetch(apiUrl(`/api/orders/track/${encodeURIComponent(code)}`));
       const data = await res.json();
       if (!res.ok) {
         setTrackingError(data.error || 'Order not found.');
@@ -233,7 +232,7 @@ export function StorefrontView({
     setVerifiedCustomerName(null);
     setLookupLoading(true);
     try {
-      const res = await fetch('/api/orders/lookup', {
+      const res = await fetch(apiUrl('/api/orders/lookup'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -270,7 +269,7 @@ export function StorefrontView({
     setConsultSuccess(null);
     setConsultSubmitting(true);
     try {
-      const res = await fetch('/api/consultations', {
+      const res = await fetch(apiUrl('/api/consultations'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -343,13 +342,6 @@ export function StorefrontView({
             <a href="#track-order" className="hover:text-[#143326] hover:underline underline-offset-4 whitespace-nowrap shrink-0">
               {copy.navTrackOrder}
             </a>
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="hover:text-[#143326] hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {copy.navAdmin}
-            </button>
           </nav>
 
           {/* Zone 3: 1 Primary Action */}
@@ -393,16 +385,6 @@ export function StorefrontView({
               <a href="#track-order" onClick={() => setMobileMenuOpen(false)} className="py-1.5">
                 {copy.navTrackOrder}
               </a>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenAdmin();
-                }}
-                className="py-1.5 text-left font-semibold text-[#8C5B18] cursor-pointer"
-              >
-                {copy.navAdmin}
-              </button>
             </div>
           </nav>
         )}
@@ -1203,11 +1185,6 @@ export function StorefrontView({
               <li><a href="#delivery" className="hover:underline">{copy.navDelivery}</a></li>
               <li><a href="#consultations" className="hover:underline">{copy.navConsultations}</a></li>
               <li><a href="#track-order" className="hover:underline">{copy.navTrackOrder}</a></li>
-              <li>
-                <button type="button" onClick={onOpenAdmin} className="hover:underline cursor-pointer">
-                  {copy.navAdmin}
-                </button>
-              </li>
             </ul>
           </div>
         </div>

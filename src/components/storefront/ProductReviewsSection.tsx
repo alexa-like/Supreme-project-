@@ -2,6 +2,7 @@ import { CheckCircle2, Star } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import type { ProductReview } from '../../types/domain';
 import { computeProductRatingStats } from '../../utils/commerce';
+import { apiUrl } from '../../utils/api';
 
 interface ProductReviewsSectionProps {
   productId: string;
@@ -64,7 +65,7 @@ export function ProductReviewsSection({
     setSubmitting(true);
 
     try {
-      const res = await fetch(`/api/products/${encodeURIComponent(productId)}/reviews`, {
+      const res = await fetch(apiUrl(`/api/products/${encodeURIComponent(productId)}/reviews`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

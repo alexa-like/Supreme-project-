@@ -1,4 +1,5 @@
 import type {
+  AiProviderConfig,
   AnalyticsEvent,
   CategoryItem,
   Consultation,
@@ -27,6 +28,7 @@ export interface LocalDatabaseState {
   analyticsEvents: AnalyticsEvent[];
   settings: StoreSettings;
   adminCredential: { email: string; passwordHash: string; updatedAt: string } | null;
+  aiProviders: AiProviderConfig[];
 }
 
 export function createInitialSeedState(): LocalDatabaseState {
@@ -742,5 +744,6 @@ export function createInitialSeedState(): LocalDatabaseState {
     analyticsEvents,
     settings,
     adminCredential: null,
+    aiProviders: [],
   };
 }

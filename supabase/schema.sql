@@ -179,6 +179,26 @@ create index if not exists idx_product_reviews_product_id on public.product_revi
 create index if not exists idx_inventory_logs_product_id on public.inventory_logs (product_id);
 create index if not exists idx_orders_tracking_code on public.orders (tracking_code);
 
+create table if not exists public.ai_providers (
+  id text primary key,
+  name text not null,
+  provider_type text not null default 'openai_compatible' check (provider_type in ('openai_compatible', 'gemini')),
+  base_url text not null default '',
+  model text not null,
+  api_key text not null default '',
+  priority integer not null default 1,
+  active boolean not null default true,
+  timeout_ms integer not null default 8000,
+  last_status text default 'untested',
+  last_latency_ms integer,
+  last_error text,
+  last_tested_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_ai_providers_priority on public.ai_providers (priority asc);
+
 -- Storage bucket for product and gallery uploads (public read, service-role write)
 insert into storage.buckets (id, name, public)
 values ('product-images', 'product-images', true)
@@ -198,6 +218,7 @@ alter table public.admin_credentials enable row level security;
 alter table public.product_reviews enable row level security;
 alter table public.inventory_logs enable row level security;
 alter table public.push_subscriptions enable row level security;
+alter table public.ai_providers enable row level security;
 
 create policy "Public read active categories" on public.categories for select using (active = true);
 create policy "Public read active products" on public.products for select using (active = true);

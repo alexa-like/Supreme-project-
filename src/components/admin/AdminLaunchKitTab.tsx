@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { StoreSettings } from '../../types/domain';
+import { apiUrl, getApiBaseUrl } from '../../utils/api';
 
 interface AdminLaunchKitTabProps {
   adminToken: string;
@@ -41,13 +42,14 @@ export function AdminLaunchKitTab({
   const [sendingPush, setSendingPush] = useState(false);
 
   const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://supreme-talented.vercel.app';
+    getApiBaseUrl() ||
+    (typeof window !== 'undefined' ? window.location.origin : 'https://supreme-talented.vercel.app');
 
   async function handleBroadcastPush(e: FormEvent) {
     e.preventDefault();
     setSendingPush(true);
     try {
-      const res = await fetch('/api/admin/push/broadcast', {
+      const res = await fetch(apiUrl('/api/admin/push/broadcast'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -319,9 +321,10 @@ export function AdminLaunchKitTab({
           </div>
 
           <div className="rounded-md border border-slate-200 p-4 space-y-1.5">
-            <p className="font-semibold text-slate-900">4. Android APK & Play Store AAB Pipeline</p>
-            <p>• GitHub Actions (.github/workflows/build-android.yml) builds debug/release APK + Play Store AAB on every push.</p>
-            <p>• Add Play Store signing secrets and ANDROID_APP_SHA256 env var for verified Android App Links.</p>
+            <p className="font-semibold text-slate-900">4. Separate Customer & Admin Android APKs</p>
+            <p>• Customer Storefront APK + Play Store AAB (com.supremetalented.spiritualhome) builds via .github/workflows/build-android.yml.</p>
+            <p>• Private Admin Console APK-only (com.supremetalented.admin) builds via .github/workflows/build-admin-apk.yml using npm run build:admin.</p>
+            <p>• Set BACKEND_API_URL in GitHub Repository Variables (or enter your Vercel URL in-app) and ANDROID_APP_SHA256 for verified App Links.</p>
           </div>
         </div>
       </div>

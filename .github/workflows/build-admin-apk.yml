@@ -1,0 +1,126 @@
+name: Build Standalone Admin Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['admin-v*']
+  workflow_dispatch:
+    inputs:
+      backend_url:
+        description: 'Live Vercel/API Backend URL (e.g. https://supreme-talented.vercel.app)'
+        required: false
+        default: ''
+
+jobs:
+  build-admin-apk:
+    name: Standalone Admin APK (Private Release)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install dependencies and Capacitor CLI
+        run: |
+          npm install --legacy-peer-deps
+          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
+
+      - name: Build isolated Admin static bundle
+        env:
+          CAPACITOR_BUILD: 'true'
+          VITE_API_BASE_URL: ${{ github.event.inputs.backend_url || vars.BACKEND_API_URL || '' }}
+        run: npm run build:admin
+
+      - name: Generate and sync standalone Admin Android project
+        env:
+          CAPACITOR_APP_TARGET: admin
+          CAPACITOR_APP_ID: com.supremetalented.admin
+          CAPACITOR_APP_NAME: Supreme Admin
+          CAPACITOR_WEB_DIR: dist-admin
+        run: |
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/" android/app/build.gradle
+          sed -i -E "s/versionName \"[^\"]+\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
+
+      - name: Cache persistent Admin CI signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/supreme-admin-ci-release.jks
+          key: supreme-admin-ci-keystore-v1
+
+      - name: Prepare signing keystore
+        env:
+          ADMIN_ANDROID_KEYSTORE_BASE64: ${{ secrets.ADMIN_ANDROID_KEYSTORE_BASE64 }}
+          ADMIN_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ADMIN_ANDROID_KEYSTORE_PASSWORD }}
+          ADMIN_ANDROID_KEY_ALIAS: ${{ secrets.ADMIN_ANDROID_KEY_ALIAS }}
+          ADMIN_ANDROID_KEY_PASSWORD: ${{ secrets.ADMIN_ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p android/app ~/.android
+          if [ -n "$ADMIN_ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ADMIN_ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+            echo "SIGN_STORE_PASSWORD=$ADMIN_ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=$ADMIN_ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASSWORD=$ADMIN_ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          elif [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+            echo "SIGN_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            if [ ! -f "$HOME/.android/supreme-admin-ci-release.jks" ]; then
+              keytool -genkeypair -v \
+                -keystore "$HOME/.android/supreme-admin-ci-release.jks" \
+                -storetype PKCS12 \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -alias supreme-admin-ci \
+                -storepass supreme-admin-ci-pass \
+                -keypass supreme-admin-ci-pass \
+                -dname "CN=Supreme Admin,O=Supreme Talented Spiritual Home,C=NG"
+            fi
+            cp "$HOME/.android/supreme-admin-ci-release.jks" android/app/release.keystore
+            echo "SIGN_STORE_PASSWORD=supreme-admin-ci-pass" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=supreme-admin-ci" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASSWORD=supreme-admin-ci-pass" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build and sign standalone Admin APK (no AAB)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="${{ github.workspace }}/android/app/release.keystore" \
+            -Pandroid.injected.signing.store.password="$SIGN_STORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$SIGN_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$SIGN_KEY_PASSWORD"
+          mkdir -p out-apk
+          cp app/build/outputs/apk/release/*.apk out-apk/supreme-talented-admin.apk
+
+      - name: Upload Admin APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: supreme-talented-admin-apk
+          path: android/out-apk/supreme-talented-admin.apk

@@ -3,8 +3,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  AiProviderType,
+  AssistantHistoryTurn,
   ConsultationStatus,
   InventoryLog,
+  LanguageCode,
   OrderItem,
   OrderStatus,
 } from '../src/types/domain';
@@ -17,6 +20,13 @@ import {
   sanitizeProductForPublic,
   sanitizeSlug,
 } from '../src/utils/commerce';
+import {
+  fetchModelsForEndpoint,
+  routeAssistantChat,
+  sanitizeProviderForAdmin,
+  testAiProviderConnection,
+  validateSafeProviderBaseUrl,
+} from './aiRouter';
 import {
   createSessionToken,
   hashPassword,
@@ -244,7 +254,7 @@ export function createExpressApp() {
   // Public Storefront bootstrap payload (strips admin-only costPrice!)
   app.get('/api/storefront', async (_req, res) => {
     try {
-      const [settings, categories, products, deliveryZones, faqs, gallery, reviews] =
+      const [settings, categories, products, deliveryZones, faqs, gallery, reviews, aiProviders] =
         await Promise.all([
           store.getSettings(),
           store.getCategories(false),
@@ -253,8 +263,12 @@ export function createExpressApp() {
           store.getFaqs(),
           store.getGallery(),
           store.getReviews(),
+          store.getAiProviders(),
         ]);
       const pushConfig = getPushConfig();
+      const assistantConfigured =
+        aiProviders.some((p) => p.active) ||
+        (aiProviders.length === 0 && Boolean(process.env.GEMINI_API_KEY?.trim()));
       res.json({
         settings,
         categories,
@@ -264,11 +278,54 @@ export function createExpressApp() {
         gallery,
         reviews,
         vapidPublicKey: pushConfig.vapidPublicKey ?? undefined,
+        assistantConfigured,
         storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
       });
     } catch (err) {
       console.error('GET /api/storefront failed', err);
       res.status(500).json({ error: 'Failed to load storefront data.' });
+    }
+  });
+
+  // Bilingual Business Q&A & Product Recommendation Assistant
+  app.post('/api/assistant/chat', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const message = String(body.message ?? '').trim();
+      const language: LanguageCode = body.language === 'yo' ? 'yo' : 'en';
+      if (!message || message.length > 700) {
+        res.status(400).json({
+          error: 'Please enter a short question (1–700 characters) about our herbal products or orders.',
+        });
+        return;
+      }
+
+      const rawHistory: unknown[] = Array.isArray(body.history) ? body.history : [];
+      const history: AssistantHistoryTurn[] = rawHistory
+        .slice(-10)
+        .filter(
+          (item: unknown): item is { role?: unknown; content?: unknown } =>
+            Boolean(item && typeof item === 'object')
+        )
+        .map((item: { role?: unknown; content?: unknown }): AssistantHistoryTurn => ({
+          role: item.role === 'assistant' ? 'assistant' : 'user',
+          content: String(item.content ?? '').trim().slice(0, 700),
+        }))
+        .filter((item: AssistantHistoryTurn) => item.content.length > 0);
+
+      const result = await routeAssistantChat({
+        message,
+        history,
+        language,
+      });
+
+      res.json({
+        ...result,
+        recommendedProducts: result.recommendedProducts.map(sanitizeProductForPublic),
+      });
+    } catch (err) {
+      console.error('POST /api/assistant/chat failed', err);
+      res.status(500).json({ error: 'Assistant request failed. Please try again.' });
     }
   });
 
@@ -840,6 +897,7 @@ export function createExpressApp() {
         pushSubscriptions,
         settings,
         events,
+        aiProviders,
       ] = await Promise.all([
         store.getCategories(true),
         store.getProducts(true),
@@ -853,6 +911,7 @@ export function createExpressApp() {
         store.getPushSubscriptions(),
         store.getSettings(),
         store.getAnalyticsEvents(),
+        store.getAiProviders(),
       ]);
 
       const analytics = computeAnalyticsSummary(
@@ -880,6 +939,7 @@ export function createExpressApp() {
         customers,
         settings,
         analytics,
+        aiProviders: aiProviders.map(sanitizeProviderForAdmin),
         pushStats: {
           webCount: pushSubscriptions.filter((s) => s.kind === 'web').length,
           fcmCount: pushSubscriptions.filter((s) => s.kind === 'fcm').length,
@@ -1360,6 +1420,214 @@ export function createExpressApp() {
       res.json(updated);
     } catch {
       res.status(500).json({ error: 'Failed to update settings.' });
+    }
+  });
+
+  // AI Providers CRUD, Priority Ordering, Model Discovery & Health Tests
+  app.get('/api/admin/ai-providers', requireAdmin, async (_req, res) => {
+    try {
+      const providers = await store.getAiProviders();
+      res.json(providers.map(sanitizeProviderForAdmin));
+    } catch {
+      res.status(500).json({ error: 'Failed to load AI providers.' });
+    }
+  });
+
+  app.post('/api/admin/ai-providers/models', requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const providerType: AiProviderType =
+        b.providerType === 'gemini' ? 'gemini' : 'openai_compatible';
+      let baseUrl = String(b.baseUrl ?? '').trim();
+      let apiKey = String(b.apiKey ?? '').trim();
+
+      if (b.providerId && !apiKey) {
+        const list = await store.getAiProviders();
+        const existing = list.find((p) => p.id === String(b.providerId));
+        if (existing) {
+          apiKey = existing.apiKey;
+          if (!baseUrl) baseUrl = existing.baseUrl;
+        }
+      }
+
+      const result = await fetchModelsForEndpoint({ providerType, baseUrl, apiKey });
+      if (result.error && result.models.length === 0) {
+        res.status(400).json({ error: result.error, models: [] });
+        return;
+      }
+      res.json(result);
+    } catch {
+      res.status(500).json({ error: 'Failed to fetch available models.', models: [] });
+    }
+  });
+
+  app.post('/api/admin/ai-providers', requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const name = String(b.name ?? '').trim();
+      const providerType: AiProviderType =
+        b.providerType === 'gemini' ? 'gemini' : 'openai_compatible';
+      const rawBaseUrl = String(b.baseUrl ?? '').trim();
+      const model = String(b.model ?? '').trim();
+      const apiKey = String(b.apiKey ?? '').trim();
+      const active = b.active !== false;
+      const timeoutMs = Math.max(2000, Math.min(25000, Number(b.timeoutMs ?? 8000)));
+
+      if (name.length < 2) {
+        res.status(400).json({ error: 'Provider label must be at least 2 characters.' });
+        return;
+      }
+      if (!model) {
+        res.status(400).json({ error: 'Model name is required.' });
+        return;
+      }
+
+      let normalizedBaseUrl = '';
+      if (providerType === 'openai_compatible') {
+        const check = validateSafeProviderBaseUrl(rawBaseUrl);
+        if (!check.valid) {
+          res.status(400).json({ error: check.error || 'Invalid Base URL.' });
+          return;
+        }
+        normalizedBaseUrl = check.normalized;
+        if (!apiKey) {
+          res.status(400).json({ error: 'API key is required for this endpoint.' });
+          return;
+        }
+      } else if (!apiKey && !process.env.GEMINI_API_KEY?.trim()) {
+        res.status(400).json({ error: 'Enter a Gemini API key (or configure GEMINI_API_KEY on the server).' });
+        return;
+      }
+
+      const created = await store.createAiProvider({
+        name,
+        providerType,
+        baseUrl: normalizedBaseUrl,
+        model,
+        apiKey,
+        active,
+        timeoutMs,
+      });
+
+      res.status(201).json(sanitizeProviderForAdmin(created));
+    } catch {
+      res.status(500).json({ error: 'Failed to add AI provider.' });
+    }
+  });
+
+  app.post('/api/admin/ai-providers/reorder', requireAdmin, async (req, res) => {
+    try {
+      const rawIds = Array.isArray(req.body?.orderedIds) ? req.body.orderedIds : [];
+      const orderedIds = rawIds.map((id: unknown) => String(id).trim()).filter(Boolean);
+      if (orderedIds.length === 0) {
+        res.status(400).json({ error: 'orderedIds array is required.' });
+        return;
+      }
+      const updated = await store.reorderAiProviders(orderedIds);
+      res.json(updated.map(sanitizeProviderForAdmin));
+    } catch {
+      res.status(500).json({ error: 'Failed to reorder providers.' });
+    }
+  });
+
+  app.patch('/api/admin/ai-providers/:id', requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const existingList = await store.getAiProviders();
+      const existing = existingList.find((p) => p.id === req.params.id);
+      if (!existing) {
+        res.status(404).json({ error: 'AI provider not found.' });
+        return;
+      }
+
+      const nextType: AiProviderType =
+        b.providerType !== undefined
+          ? b.providerType === 'gemini'
+            ? 'gemini'
+            : 'openai_compatible'
+          : existing.providerType;
+
+      const patch: Record<string, unknown> = {
+        providerType: nextType,
+      };
+
+      if (b.name !== undefined) {
+        const name = String(b.name).trim();
+        if (name.length < 2) {
+          res.status(400).json({ error: 'Provider label must be at least 2 characters.' });
+          return;
+        }
+        patch.name = name;
+      }
+      if (b.model !== undefined) {
+        const model = String(b.model).trim();
+        if (!model) {
+          res.status(400).json({ error: 'Model name is required.' });
+          return;
+        }
+        patch.model = model;
+      }
+      if (b.baseUrl !== undefined) {
+        if (nextType === 'openai_compatible') {
+          const check = validateSafeProviderBaseUrl(String(b.baseUrl));
+          if (!check.valid) {
+            res.status(400).json({ error: check.error || 'Invalid Base URL.' });
+            return;
+          }
+          patch.baseUrl = check.normalized;
+        } else {
+          patch.baseUrl = '';
+        }
+      }
+      if (b.apiKey !== undefined && String(b.apiKey).trim().length > 0) {
+        patch.apiKey = String(b.apiKey).trim();
+      }
+      if (b.active !== undefined) patch.active = Boolean(b.active);
+      if (b.timeoutMs !== undefined) {
+        patch.timeoutMs = Math.max(2000, Math.min(25000, Number(b.timeoutMs)));
+      }
+
+      const updated = await store.updateAiProvider(req.params.id, patch);
+      if (!updated) {
+        res.status(404).json({ error: 'AI provider not found.' });
+        return;
+      }
+      res.json(sanitizeProviderForAdmin(updated));
+    } catch {
+      res.status(500).json({ error: 'Failed to update AI provider.' });
+    }
+  });
+
+  app.post('/api/admin/ai-providers/:id/test', requireAdmin, async (req, res) => {
+    try {
+      const list = await store.getAiProviders();
+      const target = list.find((p) => p.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: 'AI provider not found.' });
+        return;
+      }
+      const result = await testAiProviderConnection(target);
+      const refreshedList = await store.getAiProviders();
+      const refreshed = refreshedList.find((p) => p.id === target.id) ?? target;
+      res.json({
+        ...result,
+        provider: sanitizeProviderForAdmin(refreshed),
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to test provider connection.' });
+    }
+  });
+
+  app.delete('/api/admin/ai-providers/:id', requireAdmin, async (req, res) => {
+    try {
+      const ok = await store.deleteAiProvider(req.params.id);
+      if (!ok) {
+        res.status(404).json({ error: 'AI provider not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to delete AI provider.' });
     }
   });
 

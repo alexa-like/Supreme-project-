@@ -241,6 +241,59 @@ export interface AnalyticsSummary {
   dailySales: Array<{ date: string; label: string; sales: number; orders: number; views: number }>;
 }
 
+export type AiProviderType = 'openai_compatible' | 'gemini';
+
+export interface AiProviderConfig {
+  id: string;
+  name: string;
+  providerType: AiProviderType;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  priority: number;
+  active: boolean;
+  timeoutMs: number;
+  lastStatus?: 'ok' | 'error' | 'untested';
+  lastLatencyMs?: number;
+  lastError?: string;
+  lastTestedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiProviderPublicView {
+  id: string;
+  name: string;
+  providerType: AiProviderType;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyPreview: string;
+  priority: number;
+  active: boolean;
+  timeoutMs: number;
+  lastStatus?: 'ok' | 'error' | 'untested';
+  lastLatencyMs?: number;
+  lastError?: string;
+  lastTestedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AssistantHistoryTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AssistantChatResponse {
+  reply: string;
+  recommendedProducts: Product[];
+  language: LanguageCode;
+  providerUsed: string;
+  fallbackUsed: boolean;
+  latencyMs: number;
+}
+
 export interface StorefrontPayload {
   settings: StoreSettings;
   categories: CategoryItem[];
@@ -250,5 +303,6 @@ export interface StorefrontPayload {
   gallery: GalleryItem[];
   reviews: ProductReview[];
   vapidPublicKey?: string;
+  assistantConfigured?: boolean;
   storageMode: 'supabase' | 'local';
 }

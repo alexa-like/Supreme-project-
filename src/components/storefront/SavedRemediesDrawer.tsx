@@ -1,6 +1,7 @@
 import { Bookmark, ShoppingBag, Trash2, X } from 'lucide-react';
 import type { LanguageCode, Product } from '../../types/domain';
 import { formatNaira } from '../../utils/commerce';
+import { mediaUrl } from '../../utils/api';
 import { pickLocalized } from '../../utils/i18n';
 
 interface SavedRemediesDrawerProps {
@@ -80,7 +81,7 @@ export function SavedRemediesDrawer({
                       className="h-20 w-20 shrink-0 overflow-hidden rounded-md bg-[#F2EFE8] cursor-pointer"
                     >
                       <img
-                        src={product.imageUrl}
+                        src={mediaUrl(product.imageUrl)}
                         alt={name}
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-cover"

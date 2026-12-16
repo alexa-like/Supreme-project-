@@ -18,6 +18,7 @@ import {
   estimateDeliveryZoneByRegion,
   formatNaira,
 } from '../../utils/commerce';
+import { apiUrl, isCapacitorNative } from '../../utils/api';
 import { pickLocalized, STOREFRONT_COPY } from '../../utils/i18n';
 
 export interface CartEntry {
@@ -104,7 +105,7 @@ export function CartDrawer({
     setSubmitting(true);
 
     try {
-      const response = await fetch('/api/orders', {
+      const response = await fetch(apiUrl('/api/orders'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -117,7 +118,7 @@ export function CartDrawer({
             : deliveryAddress,
           paymentMethod,
           notes: notes || undefined,
-          source: 'web',
+          source: isCapacitorNative() ? 'android' : 'web',
           items: items.map((entry) => ({
             productId: entry.product.id,
             quantity: entry.quantity,

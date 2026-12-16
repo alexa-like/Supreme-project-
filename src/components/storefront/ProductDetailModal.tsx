@@ -18,6 +18,7 @@ import {
   formatNaira,
 } from '../../utils/commerce';
 import { pickLocalized } from '../../utils/i18n';
+import { mediaUrl } from '../../utils/api';
 import { ProductReviewsSection } from './ProductReviewsSection';
 
 interface ProductDetailModalProps {
@@ -117,7 +118,7 @@ export function ProductDetailModal({
           <div className="relative min-h-[280px] bg-[#F2EFE8]">
             {!imgFailed && product.imageUrl ? (
               <img
-                src={product.imageUrl}
+                src={mediaUrl(product.imageUrl)}
                 alt={displayName}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type {
+  AiProviderConfig,
   AnalyticsEvent,
   CategoryItem,
   Consultation,
@@ -175,6 +176,7 @@ function hydrateLocalState(parsed: Partial<LocalDatabaseState>): LocalDatabaseSt
     analyticsEvents: Array.isArray(parsed.analyticsEvents) ? parsed.analyticsEvents : seed.analyticsEvents,
     settings: parsed.settings ? { ...seed.settings, ...parsed.settings } : seed.settings,
     adminCredential: parsed.adminCredential ?? null,
+    aiProviders: Array.isArray(parsed.aiProviders) ? parsed.aiProviders : [],
   };
 }
 
@@ -321,6 +323,30 @@ function mapSettingsRow(row: Record<string, unknown>, fallback: StoreSettings): 
     androidMinVersion: String(row.android_min_version ?? fallback.androidMinVersion),
     announcementText: String(row.announcement_text ?? fallback.announcementText),
     updatedAt: String(row.updated_at ?? fallback.updatedAt),
+  };
+}
+
+function mapAiProviderRow(row: Record<string, unknown>): AiProviderConfig {
+  const statusRaw = String(row.last_status ?? 'untested');
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    providerType: row.provider_type === 'gemini' ? 'gemini' : 'openai_compatible',
+    baseUrl: String(row.base_url ?? ''),
+    model: String(row.model ?? ''),
+    apiKey: String(row.api_key ?? ''),
+    priority: Number(row.priority ?? 1),
+    active: row.active !== false,
+    timeoutMs: Math.max(2000, Math.min(25000, Number(row.timeout_ms ?? 8000))),
+    lastStatus: statusRaw === 'ok' || statusRaw === 'error' ? statusRaw : 'untested',
+    lastLatencyMs:
+      row.last_latency_ms !== undefined && row.last_latency_ms !== null
+        ? Number(row.last_latency_ms)
+        : undefined,
+    lastError: row.last_error ? String(row.last_error) : undefined,
+    lastTestedAt: row.last_tested_at ? String(row.last_tested_at) : undefined,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
   };
 }
 
@@ -1401,5 +1427,174 @@ export const store = {
       url: `data:${mimeType};base64,${buffer.toString('base64')}`,
       storage: 'local',
     };
+  },
+
+  async getAiProviders(): Promise<AiProviderConfig[]> {
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { data, error } = await sb
+        .from('ai_providers')
+        .select('*')
+        .order('priority', { ascending: true });
+      if (!error && data) {
+        return data.map((r) => mapAiProviderRow(r as Record<string, unknown>));
+      }
+    }
+    const list = [...(readLocalState().aiProviders ?? [])].sort((a, b) => a.priority - b.priority);
+    return list;
+  },
+
+  async createAiProvider(
+    input: Omit<AiProviderConfig, 'id' | 'priority' | 'createdAt' | 'updatedAt'>
+  ): Promise<AiProviderConfig> {
+    const existing = await this.getAiProviders();
+    const now = new Date().toISOString();
+    const maxPriority = existing.reduce((max, p) => Math.max(max, p.priority), 0);
+    const provider: AiProviderConfig = {
+      ...input,
+      id: `aip-${crypto.randomUUID().slice(0, 8)}`,
+      priority: maxPriority + 1,
+      lastStatus: input.lastStatus ?? 'untested',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { data, error } = await sb
+        .from('ai_providers')
+        .insert({
+          id: provider.id,
+          name: provider.name,
+          provider_type: provider.providerType,
+          base_url: provider.baseUrl,
+          model: provider.model,
+          api_key: provider.apiKey,
+          priority: provider.priority,
+          active: provider.active,
+          timeout_ms: provider.timeoutMs,
+          last_status: provider.lastStatus ?? 'untested',
+          created_at: now,
+          updated_at: now,
+        })
+        .select()
+        .single();
+      if (!error && data) return mapAiProviderRow(data as Record<string, unknown>);
+    }
+
+    const state = readLocalState();
+    state.aiProviders = [...(state.aiProviders ?? []), provider].sort(
+      (a, b) => a.priority - b.priority
+    );
+    writeLocalState(state);
+    return provider;
+  },
+
+  async updateAiProvider(
+    id: string,
+    patch: Partial<AiProviderConfig>
+  ): Promise<AiProviderConfig | null> {
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const dbPatch: Record<string, unknown> = { updated_at: now };
+      if (patch.name !== undefined) dbPatch.name = patch.name;
+      if (patch.providerType !== undefined) dbPatch.provider_type = patch.providerType;
+      if (patch.baseUrl !== undefined) dbPatch.base_url = patch.baseUrl;
+      if (patch.model !== undefined) dbPatch.model = patch.model;
+      if (patch.apiKey !== undefined) dbPatch.api_key = patch.apiKey;
+      if (patch.priority !== undefined) dbPatch.priority = patch.priority;
+      if (patch.active !== undefined) dbPatch.active = patch.active;
+      if (patch.timeoutMs !== undefined) dbPatch.timeout_ms = patch.timeoutMs;
+      if (patch.lastStatus !== undefined) dbPatch.last_status = patch.lastStatus;
+      if (patch.lastLatencyMs !== undefined) dbPatch.last_latency_ms = patch.lastLatencyMs;
+      if (patch.lastError !== undefined) dbPatch.last_error = patch.lastError;
+      if (patch.lastTestedAt !== undefined) dbPatch.last_tested_at = patch.lastTestedAt;
+
+      const { data, error } = await sb
+        .from('ai_providers')
+        .update(dbPatch)
+        .eq('id', id)
+        .select()
+        .single();
+      if (!error && data) return mapAiProviderRow(data as Record<string, unknown>);
+    }
+
+    const state = readLocalState();
+    const list = state.aiProviders ?? [];
+    const idx = list.findIndex((p) => p.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...patch, id, updatedAt: now };
+    state.aiProviders = [...list].sort((a, b) => a.priority - b.priority);
+    writeLocalState(state);
+    return state.aiProviders.find((p) => p.id === id) ?? null;
+  },
+
+  async deleteAiProvider(id: string): Promise<boolean> {
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { error } = await sb.from('ai_providers').delete().eq('id', id);
+      if (!error) return true;
+    }
+    const state = readLocalState();
+    const list = state.aiProviders ?? [];
+    const next = list.filter((p) => p.id !== id);
+    if (next.length === list.length) return false;
+    state.aiProviders = next.map((p, index) => ({ ...p, priority: index + 1 }));
+    writeLocalState(state);
+    return true;
+  },
+
+  async reorderAiProviders(orderedIds: string[]): Promise<AiProviderConfig[]> {
+    const current = await this.getAiProviders();
+    const map = new Map(current.map((p) => [p.id, p]));
+    const ordered: AiProviderConfig[] = [];
+
+    for (const id of orderedIds) {
+      const item = map.get(id);
+      if (item) {
+        ordered.push(item);
+        map.delete(id);
+      }
+    }
+    for (const remaining of map.values()) {
+      ordered.push(remaining);
+    }
+
+    const now = new Date().toISOString();
+    const normalized = ordered.map((item, idx) => ({
+      ...item,
+      priority: idx + 1,
+      updatedAt: now,
+    }));
+
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      for (const item of normalized) {
+        await sb
+          .from('ai_providers')
+          .update({ priority: item.priority, updated_at: now })
+          .eq('id', item.id);
+      }
+      return normalized;
+    }
+
+    const state = readLocalState();
+    state.aiProviders = normalized;
+    writeLocalState(state);
+    return normalized;
+  },
+
+  async recordAiProviderOutcome(
+    id: string,
+    outcome: { status: 'ok' | 'error'; latencyMs?: number; error?: string }
+  ): Promise<void> {
+    const now = new Date().toISOString();
+    await this.updateAiProvider(id, {
+      lastStatus: outcome.status,
+      lastLatencyMs: outcome.latencyMs,
+      lastError: outcome.status === 'ok' ? '' : outcome.error?.slice(0, 240) ?? 'Request failed',
+      lastTestedAt: now,
+    });
   },
 };

@@ -2,10 +2,12 @@ import {
   AlertTriangle,
   ArrowLeft,
   BarChart3,
+  Bot,
   CheckCircle2,
   Database,
   ExternalLink,
   FolderPlus,
+  Globe,
   ImagePlus,
   LayoutDashboard,
   Lock,
@@ -25,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import type {
+  AiProviderPublicView,
   AnalyticsSummary,
   CategoryItem,
   Consultation,
@@ -47,7 +50,10 @@ import {
   formatNaira,
   normalizeWhatsAppNumber,
 } from '../../utils/commerce';
+import { apiUrl, getApiBaseUrl, isCapacitorNative } from '../../utils/api';
+import { BackendConnectCard } from '../BackendConnectCard';
 import { PrintReceiptModal } from '../storefront/PrintReceiptModal';
+import { AdminAiProvidersTab } from './AdminAiProvidersTab';
 import { AdminCustomersTab } from './AdminCustomersTab';
 import { AdminLaunchKitTab } from './AdminLaunchKitTab';
 import { AdminQrStudioModal } from './AdminQrStudioModal';
@@ -59,11 +65,13 @@ type AdminTab =
   | 'orders'
   | 'customers'
   | 'consultations'
+  | 'ai'
   | 'content'
   | 'launch';
 
 interface AdminPortalProps {
   adminToken: string | null;
+  standaloneMode?: boolean;
   onTokenChange: (token: string | null) => void;
   onBackToStore: () => void;
   onCatalogMutated: () => void;
@@ -90,6 +98,7 @@ interface AdminOverviewResponse {
   customers: CustomerCrmRecord[];
   settings: StoreSettings;
   analytics: AnalyticsSummary;
+  aiProviders?: AiProviderPublicView[];
   pushStats: {
     webCount: number;
     fcmCount: number;
@@ -134,6 +143,7 @@ function statusStyle(status: string): string {
 
 export function AdminPortal({
   adminToken,
+  standaloneMode = false,
   onTokenChange,
   onBackToStore,
   onCatalogMutated,
@@ -143,6 +153,7 @@ export function AdminPortal({
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+  const [showServerConfig, setShowServerConfig] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
@@ -205,22 +216,43 @@ export function AdminPortal({
   const [settingsDraft, setSettingsDraft] = useState<StoreSettings | null>(null);
 
   const fetchStatus = useCallback(async () => {
+    if (isCapacitorNative() && !getApiBaseUrl()) {
+      setStatusInfo(null);
+      setAuthError('Connect this Admin app to your live Vercel website URL below.');
+      return;
+    }
     try {
-      const res = await fetch('/api/admin/status', {
+      const res = await fetch(apiUrl('/api/admin/status'), {
         headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : {},
       });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = (await res.json()) as AdminStatusResponse;
       setStatusInfo(data);
+      setAuthError((prev) =>
+        prev &&
+        (prev.includes('Unable to reach') ||
+          prev.includes('Unable to check admin server status') ||
+          prev.includes('Connect this Admin app'))
+          ? null
+          : prev
+      );
     } catch {
-      setAuthError('Unable to check admin server status.');
+      setStatusInfo(null);
+      setAuthError(
+        standaloneMode || isCapacitorNative()
+          ? 'Unable to reach Supreme Talented backend. Verify your live Vercel URL below.'
+          : 'Unable to check admin server status.'
+      );
     }
-  }, [adminToken]);
+  }, [adminToken, standaloneMode]);
 
   const fetchOverview = useCallback(async () => {
     if (!adminToken) return;
     setLoadingOverview(true);
     try {
-      const res = await fetch('/api/admin/overview', {
+      const res = await fetch(apiUrl('/api/admin/overview'), {
         headers: { Authorization: `Bearer ${adminToken}` },
       });
       if (res.status === 401) {
@@ -254,7 +286,7 @@ export function AdminPortal({
     const endpoint = statusInfo?.needsSetup ? '/api/admin/claim' : '/api/admin/login';
 
     try {
-      const res = await fetch(endpoint, {
+      const res = await fetch(apiUrl(endpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: authEmail, password: authPassword }),
@@ -328,7 +360,7 @@ export function AdminPortal({
     const reader = new FileReader();
     reader.onload = async () => {
       try {
-        const res = await fetch('/api/admin/upload', {
+        const res = await fetch(apiUrl('/api/admin/upload'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -389,7 +421,7 @@ export function AdminPortal({
     try {
       const isEdit = Boolean(editingProduct.id);
       const url = isEdit ? `/api/admin/products/${editingProduct.id}` : '/api/admin/products';
-      const res = await fetch(url, {
+      const res = await fetch(apiUrl(url), {
         method: isEdit ? 'PATCH' : 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -418,7 +450,7 @@ export function AdminPortal({
     if (!adminToken) return;
     setSavingCategory(true);
     try {
-      const res = await fetch('/api/admin/categories', {
+      const res = await fetch(apiUrl('/api/admin/categories'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -450,7 +482,7 @@ export function AdminPortal({
 
   async function handleToggleCategoryActive(cat: CategoryItem) {
     if (!adminToken) return;
-    const res = await fetch(`/api/admin/categories/${cat.id}`, {
+    const res = await fetch(apiUrl(`/api/admin/categories/${cat.id}`), {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -467,7 +499,7 @@ export function AdminPortal({
 
   async function handleDeleteCategory(cat: CategoryItem) {
     if (!adminToken) return;
-    const res = await fetch(`/api/admin/categories/${cat.id}`, {
+    const res = await fetch(apiUrl(`/api/admin/categories/${cat.id}`), {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${adminToken}` },
     });
@@ -486,7 +518,7 @@ export function AdminPortal({
       setActionBanner('Enter a non-zero quantity adjustment (e.g. 10 or -2).');
       return;
     }
-    const res = await fetch(`/api/admin/products/${stockAdjustProduct.id}/stock`, {
+    const res = await fetch(apiUrl(`/api/admin/products/${stockAdjustProduct.id}/stock`), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -513,7 +545,7 @@ export function AdminPortal({
 
   async function handleDeleteProduct(id: string) {
     if (!adminToken) return;
-    const res = await fetch(`/api/admin/products/${id}`, {
+    const res = await fetch(apiUrl(`/api/admin/products/${id}`), {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${adminToken}` },
     });
@@ -526,7 +558,7 @@ export function AdminPortal({
 
   async function handleOrderStatusChange(orderId: string, status: OrderStatus) {
     if (!adminToken) return;
-    const res = await fetch(`/api/admin/orders/${orderId}`, {
+    const res = await fetch(apiUrl(`/api/admin/orders/${orderId}`), {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -552,7 +584,7 @@ export function AdminPortal({
   async function handleSaveOrderWaybill(e: FormEvent) {
     e.preventDefault();
     if (!adminToken || !editingOrderWaybill) return;
-    const res = await fetch(`/api/admin/orders/${editingOrderWaybill.id}`, {
+    const res = await fetch(apiUrl(`/api/admin/orders/${editingOrderWaybill.id}`), {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -574,7 +606,7 @@ export function AdminPortal({
 
   async function handleConsultationStatusChange(id: string, status: ConsultationStatus) {
     if (!adminToken) return;
-    const res = await fetch(`/api/admin/consultations/${id}`, {
+    const res = await fetch(apiUrl(`/api/admin/consultations/${id}`), {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -590,7 +622,7 @@ export function AdminPortal({
 
   async function handleUpdateZone(zone: DeliveryZone, fee: number, eta: string) {
     if (!adminToken) return;
-    const res = await fetch(`/api/admin/delivery-zones/${zone.id}`, {
+    const res = await fetch(apiUrl(`/api/admin/delivery-zones/${zone.id}`), {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -608,7 +640,7 @@ export function AdminPortal({
   async function handleAddFaq(e: FormEvent) {
     e.preventDefault();
     if (!adminToken) return;
-    const res = await fetch('/api/admin/faqs', {
+    const res = await fetch(apiUrl('/api/admin/faqs'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -627,7 +659,7 @@ export function AdminPortal({
 
   async function handleDeleteFaq(id: string) {
     if (!adminToken) return;
-    const res = await fetch(`/api/admin/faqs/${id}`, {
+    const res = await fetch(apiUrl(`/api/admin/faqs/${id}`), {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${adminToken}` },
     });
@@ -640,7 +672,7 @@ export function AdminPortal({
   async function handleAddGallery(e: FormEvent) {
     e.preventDefault();
     if (!adminToken) return;
-    const res = await fetch('/api/admin/gallery', {
+    const res = await fetch(apiUrl('/api/admin/gallery'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -660,7 +692,7 @@ export function AdminPortal({
 
   async function handleDeleteReview(id: string) {
     if (!adminToken) return;
-    const res = await fetch(`/api/admin/reviews/${id}`, {
+    const res = await fetch(apiUrl(`/api/admin/reviews/${id}`), {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${adminToken}` },
     });
@@ -674,7 +706,7 @@ export function AdminPortal({
   async function handleSaveSettings(e: FormEvent) {
     e.preventDefault();
     if (!adminToken || !settingsDraft) return;
-    const res = await fetch('/api/admin/settings', {
+    const res = await fetch(apiUrl('/api/admin/settings'), {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -692,21 +724,47 @@ export function AdminPortal({
   // Unauthenticated / First-Run Setup Gate
   if (!adminToken) {
     const needsSetup = statusInfo?.needsSetup ?? false;
+    const isNativeOrStandalone = standaloneMode || isCapacitorNative();
+    const shouldShowServerCard =
+      isNativeOrStandalone && (!statusInfo || showServerConfig || !getApiBaseUrl());
+
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 py-12">
         <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-8 shadow-sm">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={onBackToStore}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Storefront
-            </button>
-            <span className="text-xs font-medium text-slate-500">
-              {statusInfo?.storageMode === 'supabase' ? 'Supabase Connected' : 'Local Preview Store'}
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            {standaloneMode ? (
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#143326]">
+                Supreme Admin
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={onBackToStore}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to Storefront
+              </button>
+            )}
+            <div className="flex items-center gap-2">
+              {isNativeOrStandalone && (
+                <button
+                  type="button"
+                  onClick={() => setShowServerConfig((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Globe className="h-3 w-3" />
+                  Server URL
+                </button>
+              )}
+              <span className="text-xs font-medium text-slate-500">
+                {statusInfo?.storageMode === 'supabase'
+                  ? 'Supabase Connected'
+                  : statusInfo
+                    ? 'Local Preview Store'
+                    : 'Not Connected'}
+              </span>
+            </div>
           </div>
 
           <div className="mt-6 flex items-center gap-2.5 text-[#143326]">
@@ -726,6 +784,18 @@ export function AdminPortal({
             <p role="alert" className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800">
               {authError}
             </p>
+          )}
+
+          {shouldShowServerCard && (
+            <div className="mt-4">
+              <BackendConnectCard
+                compact
+                onConnected={() => {
+                  setShowServerConfig(false);
+                  void fetchStatus();
+                }}
+              />
+            </div>
           )}
 
           <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
@@ -793,6 +863,7 @@ export function AdminPortal({
             { id: 'orders', label: 'Orders & Dispatch', icon: Truck },
             { id: 'customers', label: 'Customers CRM', icon: Users },
             { id: 'consultations', label: 'Consultations', icon: MessageSquare },
+            { id: 'ai', label: 'AI Providers', icon: Bot },
             { id: 'content', label: 'Delivery & Settings', icon: Settings },
             { id: 'launch', label: 'Push, SEO & Handover', icon: Rocket },
           ].map((item) => {
@@ -821,14 +892,25 @@ export function AdminPortal({
             <Database className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{overview?.storageMode === 'supabase' ? 'Supabase PostgreSQL' : 'Local Preview Store'}</span>
           </div>
-          <button
-            type="button"
-            onClick={onBackToStore}
-            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            View Storefront
-          </button>
+          {standaloneMode ? (
+            <button
+              type="button"
+              onClick={() => setShowServerConfig((prev) => !prev)}
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Server URL
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onBackToStore}
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              View Storefront
+            </button>
+          )}
         </div>
       </aside>
 
@@ -836,14 +918,25 @@ export function AdminPortal({
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="no-print flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3.5">
           <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onBackToStore}
-              className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 md:hidden cursor-pointer"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Store
-            </button>
+            {standaloneMode ? (
+              <button
+                type="button"
+                onClick={() => setShowServerConfig((prev) => !prev)}
+                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 md:hidden cursor-pointer"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                Server
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onBackToStore}
+                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 md:hidden cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Store
+              </button>
+            )}
             <p className="text-sm font-semibold text-slate-900">
               Admin / <span className="capitalize text-slate-500">{activeTab}</span>
             </p>
@@ -872,7 +965,7 @@ export function AdminPortal({
 
         {/* Mobile Tab Bar */}
         <div className="no-print flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 md:hidden">
-          {(['overview', 'products', 'orders', 'customers', 'consultations', 'content', 'launch'] as AdminTab[]).map(
+          {(['overview', 'products', 'orders', 'customers', 'consultations', 'ai', 'content', 'launch'] as AdminTab[]).map(
             (tab) => (
               <button
                 key={tab}
@@ -882,13 +975,25 @@ export function AdminPortal({
                   activeTab === tab ? 'bg-[#143326] text-white' : 'bg-slate-100 text-slate-700'
                 }`}
               >
-                {tab}
+                {tab === 'ai' ? 'AI Providers' : tab}
               </button>
             )
           )}
         </div>
 
         <main className={`flex-1 p-6 ${modalPrintActive ? 'no-print' : ''}`}>
+          {(standaloneMode || isCapacitorNative()) && showServerConfig && (
+            <div className="no-print mb-5">
+              <BackendConnectCard
+                compact
+                onConnected={() => {
+                  setShowServerConfig(false);
+                  void fetchOverview();
+                }}
+              />
+            </div>
+          )}
+
           {actionBanner && (
             <div role="status" className="no-print mb-5 flex items-center justify-between gap-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
               <div className="flex items-center gap-2">
@@ -2144,6 +2249,16 @@ export function AdminPortal({
                     </div>
                   </div>
                 </div>
+              )}
+
+              {/* TAB: AI ASSISTANT & MULTI-PROVIDER ROUTER */}
+              {activeTab === 'ai' && (
+                <AdminAiProvidersTab
+                  adminToken={adminToken}
+                  providers={overview.aiProviders ?? []}
+                  onRefresh={fetchOverview}
+                  onBanner={(msg) => setActionBanner(msg)}
+                />
               )}
 
               {/* TAB: PUSH, SEO, MOBILE APK & HANDOVER KIT */}

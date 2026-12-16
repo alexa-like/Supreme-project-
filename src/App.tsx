@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AdminPortal } from './components/admin/AdminPortal';
+import { BackendConnectCard } from './components/BackendConnectCard';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { CartDrawer, type CartEntry } from './components/storefront/CartDrawer';
 import { PrintReceiptModal } from './components/storefront/PrintReceiptModal';
 import { ProductDetailModal } from './components/storefront/ProductDetailModal';
 import { SavedRemediesDrawer } from './components/storefront/SavedRemediesDrawer';
+import { StorefrontAssistant } from './components/storefront/StorefrontAssistant';
 import { StorefrontView } from './components/storefront/StorefrontView';
 import type {
   LanguageCode,
@@ -13,7 +14,7 @@ import type {
   ProductReview,
   StorefrontPayload,
 } from './types/domain';
-import { apiUrl } from './utils/api';
+import { apiUrl, getApiBaseUrl, isCapacitorNative } from './utils/api';
 import { registerCapacitorPushBridge } from './utils/pushClient';
 import { updateStorefrontSeo } from './utils/seo';
 
@@ -27,9 +28,6 @@ interface CachedSnapshot {
 }
 
 export default function App() {
-  const [view, setView] = useState<'storefront' | 'admin'>(() =>
-    typeof window !== 'undefined' && window.location.hash === '#admin' ? 'admin' : 'storefront'
-  );
   const [storefront, setStorefront] = useState<StorefrontPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -63,10 +61,13 @@ export default function App() {
   });
   const [printTargetOrder, setPrintTargetOrder] = useState<Partial<Order> | null>(null);
 
-  // Admin Bearer token kept strictly in React memory (never persisted in localStorage)
-  const [adminToken, setAdminToken] = useState<string | null>(null);
-
   const loadStorefront = useCallback(async () => {
+    setLoading(true);
+    if (isCapacitorNative() && !getApiBaseUrl()) {
+      setLoadError('Connect this mobile app to your live Vercel website URL to sync products and orders.');
+      setLoading(false);
+      return;
+    }
     try {
       const res = await fetch(apiUrl('/api/storefront'));
       if (!res.ok) throw new Error(`Failed to load storefront (${res.status})`);
@@ -171,14 +172,6 @@ export default function App() {
     });
   }, [storefront, selectedProduct]);
 
-  useEffect(() => {
-    const onHashChange = () => {
-      setView(window.location.hash === '#admin' ? 'admin' : 'storefront');
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
-
   function handleLanguageChange(nextLang: LanguageCode) {
     setLang(nextLang);
     if (typeof window !== 'undefined') {
@@ -202,13 +195,6 @@ export default function App() {
     const map = new Map(storefront.products.map((p) => [p.id, p]));
     return savedIds.map((id) => map.get(id)).filter((p): p is Product => Boolean(p));
   }, [storefront, savedIds]);
-
-  function navigateTo(nextView: 'storefront' | 'admin') {
-    setView(nextView);
-    if (typeof window !== 'undefined') {
-      window.location.hash = nextView === 'admin' ? '#admin' : '';
-    }
-  }
 
   function handleAddToCart(product: Product, quantity: number) {
     setCart((prev) => {
@@ -324,7 +310,7 @@ export default function App() {
   if (loadError || !storefront) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#FAF8F4] px-4">
-        <div className="max-w-md rounded-lg border border-[#143326]/15 bg-white p-6 text-center">
+        <div className="w-full max-w-md rounded-lg border border-[#143326]/15 bg-white p-6 text-center shadow-sm">
           <p className="font-display text-lg font-semibold text-[#143326]">Connection Issue</p>
           <p className="mt-2 text-sm text-[#16241D]/70">{loadError}</p>
           <button
@@ -332,8 +318,9 @@ export default function App() {
             onClick={() => void loadStorefront()}
             className="mt-4 rounded-md bg-[#143326] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
           >
-            Retry
+            Retry Connection
           </button>
+          <BackendConnectCard onConnected={() => void loadStorefront()} />
         </div>
       </div>
     );
@@ -341,43 +328,33 @@ export default function App() {
 
   return (
     <>
-      {view === 'admin' ? (
-        <AdminPortal
-          adminToken={adminToken}
-          onTokenChange={setAdminToken}
-          onBackToStore={() => navigateTo('storefront')}
-          onCatalogMutated={() => void loadStorefront()}
-        />
-      ) : (
-        <StorefrontView
-          settings={storefront.settings}
-          categories={storefront.categories ?? []}
-          products={storefront.products}
-          deliveryZones={storefront.deliveryZones}
-          faqs={storefront.faqs}
-          gallery={storefront.gallery}
-          reviews={storefront.reviews ?? []}
-          cart={cart}
-          lang={lang}
-          savedIds={savedIds}
-          vapidPublicKey={storefront.vapidPublicKey}
-          offlineCachedAt={offlineCachedAt}
-          onLanguageChange={handleLanguageChange}
-          onToggleSaved={handleToggleSaved}
-          onOpenSavedDrawer={() => setSavedDrawerOpen(true)}
-          onOpenCart={(zoneId) => {
-            if (zoneId) setPreselectZoneId(zoneId);
-            setCartOpen(true);
-          }}
-          onAddToCart={handleAddToCart}
-          onReorderOrder={handleReorderOrder}
-          onPrintOrder={(order) => setPrintTargetOrder(order)}
-          onSelectProduct={handleSelectProduct}
-          onOpenAdmin={() => navigateTo('admin')}
-          onWhatsAppClick={(productId) => logEvent('whatsapp_click', '/', productId)}
-          trackedOrderCode={trackedOrderCode}
-        />
-      )}
+      <StorefrontView
+        settings={storefront.settings}
+        categories={storefront.categories ?? []}
+        products={storefront.products}
+        deliveryZones={storefront.deliveryZones}
+        faqs={storefront.faqs}
+        gallery={storefront.gallery}
+        reviews={storefront.reviews ?? []}
+        cart={cart}
+        lang={lang}
+        savedIds={savedIds}
+        vapidPublicKey={storefront.vapidPublicKey}
+        offlineCachedAt={offlineCachedAt}
+        onLanguageChange={handleLanguageChange}
+        onToggleSaved={handleToggleSaved}
+        onOpenSavedDrawer={() => setSavedDrawerOpen(true)}
+        onOpenCart={(zoneId) => {
+          if (zoneId) setPreselectZoneId(zoneId);
+          setCartOpen(true);
+        }}
+        onAddToCart={handleAddToCart}
+        onReorderOrder={handleReorderOrder}
+        onPrintOrder={(order) => setPrintTargetOrder(order)}
+        onSelectProduct={handleSelectProduct}
+        onWhatsAppClick={(productId) => logEvent('whatsapp_click', '/', productId)}
+        trackedOrderCode={trackedOrderCode}
+      />
 
       <ProductDetailModal
         key={selectedProduct?.id ?? 'none'}
@@ -422,8 +399,16 @@ export default function App() {
       <PrintReceiptModal
         order={printTargetOrder}
         settings={storefront.settings}
-        allowWaybillToggle={view === 'admin'}
+        allowWaybillToggle={false}
         onClose={() => setPrintTargetOrder(null)}
+      />
+
+      <StorefrontAssistant
+        lang={lang}
+        settings={storefront.settings}
+        onLanguageChange={handleLanguageChange}
+        onSelectProduct={handleSelectProduct}
+        onAddToCart={handleAddToCart}
       />
 
       <OfflineIndicator />

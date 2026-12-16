@@ -1,3 +1,5 @@
+import { apiUrl } from './api';
+
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -45,7 +47,7 @@ export async function subscribeToWebPush(opts: {
         applicationServerKey: keyArray.buffer as ArrayBuffer,
       }));
 
-    const res = await fetch('/api/push/subscribe', {
+    const res = await fetch(apiUrl('/api/push/subscribe'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -86,7 +88,7 @@ export async function registerCapacitorPushBridge(): Promise<void> {
 
     plugin.addListener?.('registration', (tokenEvent) => {
       if (!tokenEvent.value) return;
-      void fetch('/api/mobile/push-token', {
+      void fetch(apiUrl('/api/mobile/push-token'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: tokenEvent.value }),
