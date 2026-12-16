@@ -6,6 +6,7 @@ import os from 'node:os';
 import type {
   AiProviderConfig,
   AnalyticsEvent,
+  AppUpdatesConfig,
   CategoryItem,
   Consultation,
   ConsultationStatus,
@@ -177,6 +178,14 @@ function hydrateLocalState(parsed: Partial<LocalDatabaseState>): LocalDatabaseSt
     settings: parsed.settings ? { ...seed.settings, ...parsed.settings } : seed.settings,
     adminCredential: parsed.adminCredential ?? null,
     aiProviders: Array.isArray(parsed.aiProviders) ? parsed.aiProviders : [],
+    appUpdates: parsed.appUpdates
+      ? {
+          ...seed.appUpdates!,
+          ...parsed.appUpdates,
+          customer: { ...seed.appUpdates!.customer, ...(parsed.appUpdates.customer ?? {}) },
+          admin: { ...seed.appUpdates!.admin, ...(parsed.appUpdates.admin ?? {}) },
+        }
+      : seed.appUpdates,
   };
 }
 
@@ -1596,5 +1605,83 @@ export const store = {
       lastError: outcome.status === 'ok' ? '' : outcome.error?.slice(0, 240) ?? 'Request failed',
       lastTestedAt: now,
     });
+  },
+
+  async getAppUpdatesConfig(): Promise<AppUpdatesConfig> {
+    const local = readLocalState();
+    const fallback = local.appUpdates ?? createInitialSeedState().appUpdates!;
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { data, error } = await sb
+        .from('app_updates')
+        .select('*')
+        .eq('id', 'default')
+        .single();
+      if (!error && data) {
+        const row = data as Record<string, unknown>;
+        return {
+          githubRepo: String(row.github_repo ?? fallback.githubRepo),
+          autoSyncGithub: row.auto_sync_github !== false,
+          customer: {
+            ...fallback.customer,
+            ...((row.customer_release as Record<string, unknown>) ?? {}),
+            target: 'customer',
+          },
+          admin: {
+            ...fallback.admin,
+            ...((row.admin_release as Record<string, unknown>) ?? {}),
+            target: 'admin',
+          },
+          updatedAt: String(row.updated_at ?? fallback.updatedAt),
+        };
+      }
+    }
+    return fallback;
+  },
+
+  async updateAppUpdatesConfig(
+    patch: Partial<{
+      githubRepo: string;
+      autoSyncGithub: boolean;
+      customer: Partial<AppUpdatesConfig['customer']>;
+      admin: Partial<AppUpdatesConfig['admin']>;
+    }>
+  ): Promise<AppUpdatesConfig> {
+    const now = new Date().toISOString();
+    const current = await this.getAppUpdatesConfig();
+    const next: AppUpdatesConfig = {
+      githubRepo: patch.githubRepo !== undefined ? patch.githubRepo : current.githubRepo,
+      autoSyncGithub:
+        patch.autoSyncGithub !== undefined ? patch.autoSyncGithub : current.autoSyncGithub,
+      customer: {
+        ...current.customer,
+        ...(patch.customer ?? {}),
+        target: 'customer',
+      },
+      admin: {
+        ...current.admin,
+        ...(patch.admin ?? {}),
+        target: 'admin',
+      },
+      updatedAt: now,
+    };
+
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { error } = await sb.from('app_updates').upsert({
+        id: 'default',
+        github_repo: next.githubRepo,
+        auto_sync_github: next.autoSyncGithub,
+        customer_release: next.customer,
+        admin_release: next.admin,
+        updated_at: now,
+      });
+      if (!error) return next;
+    }
+
+    const state = readLocalState();
+    state.appUpdates = next;
+    writeLocalState(state);
+    return next;
   },
 };

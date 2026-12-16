@@ -1,6 +1,7 @@
 import type {
   AiProviderConfig,
   AnalyticsEvent,
+  AppUpdatesConfig,
   CategoryItem,
   Consultation,
   DeliveryZone,
@@ -29,6 +30,7 @@ export interface LocalDatabaseState {
   settings: StoreSettings;
   adminCredential: { email: string; passwordHash: string; updatedAt: string } | null;
   aiProviders: AiProviderConfig[];
+  appUpdates?: AppUpdatesConfig;
 }
 
 export function createInitialSeedState(): LocalDatabaseState {
@@ -745,5 +747,30 @@ export function createInitialSeedState(): LocalDatabaseState {
     settings,
     adminCredential: null,
     aiProviders: [],
+    appUpdates: {
+      githubRepo: process.env.GITHUB_REPO?.trim() || 'alexa-like/Supreme-project-',
+      autoSyncGithub: true,
+      customer: {
+        target: 'customer',
+        versionCode: 1,
+        versionName: '1.0.1',
+        apkUrl: '',
+        releaseNotes: 'Initial Supreme Talented Customer Android release.',
+        mandatory: false,
+        publishedAt: now,
+        source: 'manual',
+      },
+      admin: {
+        target: 'admin',
+        versionCode: 1,
+        versionName: '1.0.1',
+        apkUrl: '',
+        releaseNotes: 'Initial Supreme Admin Operations Android release.',
+        mandatory: false,
+        publishedAt: now,
+        source: 'manual',
+      },
+      updatedAt: now,
+    },
   };
 }

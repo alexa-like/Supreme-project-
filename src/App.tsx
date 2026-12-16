@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppUpdateManager } from './components/AppUpdateManager';
 import { BackendConnectCard } from './components/BackendConnectCard';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { CartDrawer, type CartEntry } from './components/storefront/CartDrawer';
@@ -32,6 +33,8 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [offlineCachedAt, setOfflineCachedAt] = useState<string | null>(null);
+  const [updateCheckTick, setUpdateCheckTick] = useState(0);
+  const [appVersionLabel, setAppVersionLabel] = useState<string>('');
 
   const [lang, setLang] = useState<LanguageCode>(() => {
     if (typeof window === 'undefined') return 'en';
@@ -322,6 +325,11 @@ export default function App() {
           </button>
           <BackendConnectCard onConnected={() => void loadStorefront()} />
         </div>
+        <AppUpdateManager
+          target="customer"
+          manualCheckTick={updateCheckTick}
+          onVersionResolved={setAppVersionLabel}
+        />
       </div>
     );
   }
@@ -354,6 +362,8 @@ export default function App() {
         onSelectProduct={handleSelectProduct}
         onWhatsAppClick={(productId) => logEvent('whatsapp_click', '/', productId)}
         trackedOrderCode={trackedOrderCode}
+        appVersionLabel={appVersionLabel}
+        onCheckAppUpdate={() => setUpdateCheckTick((t) => t + 1)}
       />
 
       <ProductDetailModal
@@ -409,6 +419,12 @@ export default function App() {
         onLanguageChange={handleLanguageChange}
         onSelectProduct={handleSelectProduct}
         onAddToCart={handleAddToCart}
+      />
+
+      <AppUpdateManager
+        target="customer"
+        manualCheckTick={updateCheckTick}
+        onVersionResolved={setAppVersionLabel}
       />
 
       <OfflineIndicator />

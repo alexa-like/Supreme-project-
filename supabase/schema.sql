@@ -199,6 +199,15 @@ create table if not exists public.ai_providers (
 
 create index if not exists idx_ai_providers_priority on public.ai_providers (priority asc);
 
+create table if not exists public.app_updates (
+  id text primary key default 'default',
+  github_repo text not null default 'alexa-like/Supreme-project-',
+  auto_sync_github boolean not null default true,
+  customer_release jsonb not null default '{}'::jsonb,
+  admin_release jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
 -- Storage bucket for product and gallery uploads (public read, service-role write)
 insert into storage.buckets (id, name, public)
 values ('product-images', 'product-images', true)
@@ -219,6 +228,7 @@ alter table public.product_reviews enable row level security;
 alter table public.inventory_logs enable row level security;
 alter table public.push_subscriptions enable row level security;
 alter table public.ai_providers enable row level security;
+alter table public.app_updates enable row level security;
 
 create policy "Public read active categories" on public.categories for select using (active = true);
 create policy "Public read active products" on public.products for select using (active = true);

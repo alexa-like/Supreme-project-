@@ -16,7 +16,7 @@ jobs:
     name: Standalone Admin APK (Private Release)
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -47,6 +47,8 @@ jobs:
         env:
           CAPACITOR_BUILD: 'true'
           VITE_API_BASE_URL: ${{ github.event.inputs.backend_url || vars.BACKEND_API_URL || '' }}
+          VITE_APP_VERSION_CODE: ${{ github.run_number }}
+          VITE_APP_VERSION_NAME: 1.0.${{ github.run_number }}
         run: npm run build:admin
 
       - name: Generate and sync standalone Admin Android project
@@ -59,6 +61,7 @@ jobs:
           rm -rf android
           npx cap add android
           npx cap sync android
+          node android-native/patch-android.mjs
           sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/" android/app/build.gradle
           sed -i -E "s/versionName \"[^\"]+\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
 
@@ -124,3 +127,14 @@ jobs:
         with:
           name: supreme-talented-admin-apk
           path: android/out-apk/supreme-talented-admin.apk
+
+      - name: Publish Admin APK to GitHub Releases (for In-App Updates)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="admin-v1.0.${{ github.run_number }}"
+          NOTES="Supreme Admin Console v1.0.${{ github.run_number }} (versionCode=${{ github.run_number }})."
+          gh release create "$TAG" android/out-apk/supreme-talented-admin.apk \
+            --title "Admin Console v1.0.${{ github.run_number }}" \
+            --notes "$NOTES" || \
+          gh release upload "$TAG" android/out-apk/supreme-talented-admin.apk --clobber

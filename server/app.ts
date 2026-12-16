@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   AiProviderType,
+  AppTarget,
   AssistantHistoryTurn,
   ConsultationStatus,
   InventoryLog,
@@ -34,6 +35,12 @@ import {
   verifyPlainEnvPassword,
   verifySessionToken,
 } from './auth';
+import {
+  checkAppUpdateForTarget,
+  isSafeApkUrl,
+  isValidGithubRepo,
+  resolveEffectiveUpdatesConfig,
+} from './appUpdates';
 import { broadcastPush, getPushConfig, sendOrderStatusPush } from './push';
 import { isSupabaseConfigured, store, UPLOADS_DIR } from './store';
 
@@ -356,6 +363,25 @@ export function createExpressApp() {
     } catch (err) {
       console.error('GET /api/mobile/bootstrap failed', err);
       res.status(500).json({ error: 'Failed to load mobile bootstrap.' });
+    }
+  });
+
+  // Public In-App Update Check Endpoint (Customer App & Admin App)
+  app.get('/api/app/updates/check', async (req, res) => {
+    try {
+      const target: AppTarget = req.query.target === 'admin' ? 'admin' : 'customer';
+      const rawCode = Number(req.query.currentVersionCode ?? 0);
+      const currentVersionCode = Number.isFinite(rawCode) && rawCode >= 0 ? Math.floor(rawCode) : 0;
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+
+      const result = await checkAppUpdateForTarget({
+        target,
+        currentVersionCode,
+        forceRefresh,
+      });
+      res.json(result);
+    } catch {
+      res.status(500).json({ error: 'Failed to check for app updates.' });
     }
   });
 
@@ -1628,6 +1654,91 @@ export function createExpressApp() {
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'Failed to delete AI provider.' });
+    }
+  });
+
+  // ==========================================
+  // ADMIN MOBILE APP UPDATES & RELEASE SYNC
+  // ==========================================
+  app.get('/api/admin/app-updates', requireAdmin, async (req, res) => {
+    try {
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const [saved, effective] = await Promise.all([
+        store.getAppUpdatesConfig(),
+        resolveEffectiveUpdatesConfig(forceRefresh),
+      ]);
+      res.json({ saved, effective });
+    } catch {
+      res.status(500).json({ error: 'Failed to load app update configuration.' });
+    }
+  });
+
+  app.post('/api/admin/app-updates/sync', requireAdmin, async (_req, res) => {
+    try {
+      const effective = await resolveEffectiveUpdatesConfig(true);
+      const saved = await store.getAppUpdatesConfig();
+      res.json({ saved, effective });
+    } catch {
+      res.status(500).json({ error: 'Failed to sync releases from GitHub.' });
+    }
+  });
+
+  app.put('/api/admin/app-updates', requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const patch: Record<string, unknown> = {};
+
+      if (b.githubRepo !== undefined) {
+        const repo = String(b.githubRepo).trim();
+        if (repo && !isValidGithubRepo(repo)) {
+          res.status(400).json({ error: 'GitHub repository must be in owner/repo format.' });
+          return;
+        }
+        patch.githubRepo = repo;
+      }
+      if (b.autoSyncGithub !== undefined) {
+        patch.autoSyncGithub = Boolean(b.autoSyncGithub);
+      }
+
+      for (const channel of ['customer', 'admin'] as const) {
+        const raw = b[channel];
+        if (raw && typeof raw === 'object') {
+          const r = raw as Record<string, unknown>;
+          const apkUrl = r.apkUrl !== undefined ? String(r.apkUrl).trim() : undefined;
+          if (apkUrl && !isSafeApkUrl(apkUrl)) {
+            res.status(400).json({ error: `${channel} APK URL must be a valid https:// link.` });
+            return;
+          }
+          const nextChannel: Record<string, unknown> = {};
+          if (r.versionCode !== undefined) {
+            const vc = Math.max(1, Math.floor(Number(r.versionCode) || 1));
+            nextChannel.versionCode = vc;
+          }
+          if (r.versionName !== undefined) {
+            nextChannel.versionName = String(r.versionName).trim() || '1.0.1';
+          }
+          if (apkUrl !== undefined) {
+            nextChannel.apkUrl = apkUrl;
+          }
+          if (r.releaseNotes !== undefined) {
+            nextChannel.releaseNotes = String(r.releaseNotes).trim();
+          }
+          if (r.mandatory !== undefined) {
+            nextChannel.mandatory = Boolean(r.mandatory);
+          }
+          if (apkUrl) {
+            nextChannel.publishedAt = new Date().toISOString();
+            nextChannel.source = 'manual';
+          }
+          patch[channel] = nextChannel;
+        }
+      }
+
+      const saved = await store.updateAppUpdatesConfig(patch);
+      const effective = await resolveEffectiveUpdatesConfig(false);
+      res.json({ saved, effective });
+    } catch {
+      res.status(500).json({ error: 'Failed to save app update settings.' });
     }
   });
 

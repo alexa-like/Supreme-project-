@@ -294,6 +294,37 @@ export interface AssistantChatResponse {
   latencyMs: number;
 }
 
+export type AppTarget = 'customer' | 'admin';
+
+export interface AppReleaseInfo {
+  target: AppTarget;
+  versionCode: number;
+  versionName: string;
+  apkUrl: string;
+  releaseNotes: string;
+  mandatory: boolean;
+  publishedAt: string;
+  fileSizeBytes?: number;
+  source?: 'github_releases' | 'manual';
+  tagName?: string;
+}
+
+export interface AppUpdatesConfig {
+  githubRepo: string;
+  autoSyncGithub: boolean;
+  customer: AppReleaseInfo;
+  admin: AppReleaseInfo;
+  updatedAt: string;
+}
+
+export interface AppUpdateCheckResponse {
+  target: AppTarget;
+  currentVersionCode: number;
+  updateAvailable: boolean;
+  latest: AppReleaseInfo | null;
+  checkedAt: string;
+}
+
 export interface StorefrontPayload {
   settings: StoreSettings;
   categories: CategoryItem[];

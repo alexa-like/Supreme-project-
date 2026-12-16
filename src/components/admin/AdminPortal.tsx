@@ -72,6 +72,8 @@ type AdminTab =
 interface AdminPortalProps {
   adminToken: string | null;
   standaloneMode?: boolean;
+  appVersionLabel?: string;
+  onCheckAppUpdate?: () => void;
   onTokenChange: (token: string | null) => void;
   onBackToStore: () => void;
   onCatalogMutated: () => void;
@@ -144,6 +146,8 @@ function statusStyle(status: string): string {
 export function AdminPortal({
   adminToken,
   standaloneMode = false,
+  appVersionLabel,
+  onCheckAppUpdate,
   onTokenChange,
   onBackToStore,
   onCatalogMutated,
@@ -747,6 +751,16 @@ export function AdminPortal({
               </button>
             )}
             <div className="flex items-center gap-2">
+              {onCheckAppUpdate && (
+                <button
+                  type="button"
+                  onClick={onCheckAppUpdate}
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Updates
+                </button>
+              )}
               {isNativeOrStandalone && (
                 <button
                   type="button"
@@ -893,14 +907,26 @@ export function AdminPortal({
             <span>{overview?.storageMode === 'supabase' ? 'Supabase PostgreSQL' : 'Local Preview Store'}</span>
           </div>
           {standaloneMode ? (
-            <button
-              type="button"
-              onClick={() => setShowServerConfig((prev) => !prev)}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <Globe className="h-3.5 w-3.5" />
-              Server URL
-            </button>
+            <div className="mt-3 space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowServerConfig((prev) => !prev)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                Server URL
+              </button>
+              {onCheckAppUpdate && (
+                <button
+                  type="button"
+                  onClick={onCheckAppUpdate}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Check Updates{appVersionLabel ? ` (${appVersionLabel})` : ''}
+                </button>
+              )}
+            </div>
           ) : (
             <button
               type="button"
@@ -943,6 +969,16 @@ export function AdminPortal({
           </div>
 
           <div className="flex items-center gap-3">
+            {onCheckAppUpdate && (
+              <button
+                type="button"
+                onClick={onCheckAppUpdate}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">App Update</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void fetchOverview()}

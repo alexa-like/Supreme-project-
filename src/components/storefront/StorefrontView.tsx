@@ -12,6 +12,7 @@ import {
   Menu,
   MessageCircle,
   Phone,
+  RefreshCw,
   Search,
   ShoppingBag,
   Sparkles,
@@ -70,6 +71,8 @@ interface StorefrontViewProps {
   onSelectProduct: (product: Product) => void;
   onWhatsAppClick: (productId?: string) => void;
   trackedOrderCode?: string;
+  appVersionLabel?: string;
+  onCheckAppUpdate?: () => void;
 }
 
 function ProductCardImage({ src, alt }: { src: string; alt: string }) {
@@ -118,6 +121,8 @@ export function StorefrontView({
   onSelectProduct,
   onWhatsAppClick,
   trackedOrderCode,
+  appVersionLabel,
+  onCheckAppUpdate,
 }: StorefrontViewProps) {
   const copy = STOREFRONT_COPY[lang];
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -385,6 +390,21 @@ export function StorefrontView({
               <a href="#track-order" onClick={() => setMobileMenuOpen(false)} className="py-1.5">
                 {copy.navTrackOrder}
               </a>
+              {onCheckAppUpdate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onCheckAppUpdate();
+                  }}
+                  className="inline-flex items-center gap-2 py-1.5 text-left text-sm font-medium text-[#143326] cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    Check for App Updates{appVersionLabel ? ` (${appVersionLabel})` : ''}
+                  </span>
+                </button>
+              )}
             </div>
           </nav>
         )}
@@ -1146,8 +1166,20 @@ export function StorefrontView({
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-[#FAF8F4]/80">
               {settings.tagline}
             </p>
-            <div className="mt-4">
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <PWAInstallButton />
+              {onCheckAppUpdate && (
+                <button
+                  type="button"
+                  onClick={onCheckAppUpdate}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#FAF8F4]/25 bg-white/10 px-3 py-2 text-xs font-semibold text-[#FAF8F4] transition hover:bg-white/15 cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    Check for App Updates{appVersionLabel ? ` (${appVersionLabel})` : ''}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
