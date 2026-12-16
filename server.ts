@@ -1,4 +1,6 @@
-import 'dotenv/config';
+import { config as loadEnv } from 'dotenv';
+
+loadEnv({ path: ['.env.development.local', '.env.local', '.env'] });
 import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';

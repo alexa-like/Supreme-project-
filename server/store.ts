@@ -84,8 +84,8 @@ const resilientSupabaseFetch: typeof fetch = async (input, init) => {
 };
 
 function getSupabaseAdminClient(): SupabaseClient | null {
-  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim();
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const key = process.env.SUPABASE_SECRET_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!url || !key) return null;
   try {
     return createClient(url, key, {
@@ -100,8 +100,8 @@ function getSupabaseAdminClient(): SupabaseClient | null {
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(
-    normalizeSupabaseUrl(process.env.SUPABASE_URL) &&
-      (process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim())
+    normalizeSupabaseUrl(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL) &&
+      (process.env.SUPABASE_SECRET_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim())
   );
 }
 
