@@ -1080,15 +1080,65 @@ var currentDataDir = IS_SERVERLESS ? TMP_DATA_DIR : LOCAL_DATA_DIR;
 var currentDbFile = path.join(currentDataDir, "store.json");
 var UPLOADS_DIR = path.join(currentDataDir, "uploads");
 var inMemoryState = null;
+function normalizeSupabaseUrl(raw) {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+var resilientSupabaseFetch = async (input, init) => {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8e3);
+    if (init?.signal) {
+      if (init.signal.aborted) {
+        controller.abort();
+      } else {
+        init.signal.addEventListener("abort", () => controller.abort(), { once: true });
+      }
+    }
+    try {
+      return await fetch(input, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    console.warn("Supabase fetch failed, falling back to local store:", err);
+    return new Response(
+      JSON.stringify({
+        message: err instanceof Error ? err.message : "Supabase network error",
+        code: "SUPABASE_FETCH_ERROR"
+      }),
+      {
+        status: 503,
+        headers: { "Content-Type": "application/json" }
+      }
+    );
+  }
+};
 function getSupabaseAdminClient() {
-  const url = process.env.SUPABASE_URL?.trim();
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim();
   if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
+  try {
+    return createClient(url, key, {
+      auth: { persistSession: false },
+      global: { fetch: resilientSupabaseFetch }
+    });
+  } catch (err) {
+    console.warn("Invalid Supabase configuration, falling back to local store:", err);
+    return null;
+  }
 }
 function isSupabaseConfigured() {
   return Boolean(
-    process.env.SUPABASE_URL?.trim() && (process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim())
+    normalizeSupabaseUrl(process.env.SUPABASE_URL) && (process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim())
   );
 }
 function ensureLocalDirs() {
@@ -2243,17 +2293,20 @@ function createExpressApp() {
     next();
   });
   app2.use((req, _res, next) => {
-    const matchedPathHeader = req.headers["x-matched-path"] || req.headers["x-vercel-matched-path"] || req.headers["x-invoke-path"] || req.headers["x-rewrite-url"] || "";
-    if (matchedPathHeader && matchedPathHeader.startsWith("/")) {
-      const queryIndex = req.url.indexOf("?");
-      const queryString = queryIndex !== -1 ? req.url.slice(queryIndex) : "";
-      const cleanHeaderPath = matchedPathHeader.split("?")[0];
-      req.url = `${cleanHeaderPath}${queryString}`;
+    const parsedUrl = new URL(req.url || "/", "http://localhost");
+    const vercelPathParam = parsedUrl.searchParams.get("__vercel_path");
+    if (vercelPathParam && vercelPathParam.startsWith("/")) {
+      parsedUrl.searchParams.delete("__vercel_path");
+      const remainingSearch = parsedUrl.searchParams.toString();
+      req.url = `${vercelPathParam}${remainingSearch ? `?${remainingSearch}` : ""}`;
+    } else {
+      const originalHeaderPath = req.headers["x-rewrite-url"] || req.headers["x-original-url"] || req.headers["x-forwarded-uri"] || "";
+      if (originalHeaderPath && originalHeaderPath.startsWith("/")) {
+        const cleanHeaderPath = originalHeaderPath.split("?")[0];
+        req.url = `${cleanHeaderPath}${parsedUrl.search}`;
+      }
     }
     req.url = req.url.replace(/^\/api\/index(?:\.ts|\.js)?/, "/api");
-    if (!req.url.startsWith("/api") && !req.url.startsWith("/sitemap") && !req.url.startsWith("/robots") && !req.url.startsWith("/uploads") && !req.url.startsWith("/.well-known")) {
-      req.url = `/api${req.url.startsWith("/") ? "" : "/"}${req.url}`;
-    }
     next();
   });
   app2.get("/api", (_req, res) => {
@@ -2504,14 +2557,21 @@ function createExpressApp() {
         return;
       }
       const orderItems = [];
+      const quantitiesByProduct = /* @__PURE__ */ new Map();
       let subtotal = 0;
       for (const entry of rawItems) {
         const productId = String(entry?.productId ?? "");
-        const quantity = Math.floor(Number(entry?.quantity ?? 0));
-        if (!productId || !Number.isFinite(quantity) || quantity < 1 || quantity > 50) {
+        const quantity = Number(entry?.quantity ?? 0);
+        if (!productId || !Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
           res.status(400).json({ error: "Invalid cart item quantity." });
           return;
         }
+        const productQuantity = (quantitiesByProduct.get(productId) ?? 0) + quantity;
+        if (productQuantity > 50) {
+          res.status(400).json({ error: "A maximum of 50 units per product can be ordered." });
+          return;
+        }
+        quantitiesByProduct.set(productId, productQuantity);
         const product = catalog.find((p) => p.id === productId);
         if (!product) {
           res.status(400).json({ error: "One or more products are no longer available." });

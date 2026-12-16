@@ -136,17 +136,6 @@ export function createExpressApp() {
     // Clean up any accidental /api/index.ts or /api/index prefixes
     req.url = req.url.replace(/^\/api\/index(?:\.ts|\.js)?/, '/api');
 
-    // If path does not start with /api, and is not a root-level route (sitemap, robots, uploads, .well-known)
-    if (
-      !req.url.startsWith('/api') &&
-      !req.url.startsWith('/sitemap') &&
-      !req.url.startsWith('/robots') &&
-      !req.url.startsWith('/uploads') &&
-      !req.url.startsWith('/.well-known')
-    ) {
-      req.url = `/api${req.url.startsWith('/') ? '' : '/'}${req.url}`;
-    }
-
     next();
   });
 
@@ -441,15 +430,22 @@ export function createExpressApp() {
       }
 
       const orderItems: OrderItem[] = [];
+      const quantitiesByProduct = new Map<string, number>();
       let subtotal = 0;
 
       for (const entry of rawItems) {
         const productId = String(entry?.productId ?? '');
-        const quantity = Math.floor(Number(entry?.quantity ?? 0));
-        if (!productId || !Number.isFinite(quantity) || quantity < 1 || quantity > 50) {
+        const quantity = Number(entry?.quantity ?? 0);
+        if (!productId || !Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
           res.status(400).json({ error: 'Invalid cart item quantity.' });
           return;
         }
+        const productQuantity = (quantitiesByProduct.get(productId) ?? 0) + quantity;
+        if (productQuantity > 50) {
+          res.status(400).json({ error: 'A maximum of 50 units per product can be ordered.' });
+          return;
+        }
+        quantitiesByProduct.set(productId, productQuantity);
         const product = catalog.find((p) => p.id === productId);
         if (!product) {
           res.status(400).json({ error: 'One or more products are no longer available.' });
