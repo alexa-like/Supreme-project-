@@ -39,16 +39,68 @@ export let UPLOADS_DIR = path.join(currentDataDir, 'uploads');
 
 let inMemoryState: LocalDatabaseState | null = null;
 
+function normalizeSupabaseUrl(raw?: string): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+const resilientSupabaseFetch: typeof fetch = async (input, init) => {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    if (init?.signal) {
+      if (init.signal.aborted) {
+        controller.abort();
+      } else {
+        init.signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
+    }
+    try {
+      return await fetch(input, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    console.warn('Supabase fetch failed, falling back to local store:', err);
+    return new Response(
+      JSON.stringify({
+        message: err instanceof Error ? err.message : 'Supabase network error',
+        code: 'SUPABASE_FETCH_ERROR',
+      }),
+      {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      }
+    );
+  }
+};
+
 function getSupabaseAdminClient(): SupabaseClient | null {
-  const url = process.env.SUPABASE_URL?.trim();
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim();
   if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false } });
+  try {
+    return createClient(url, key, {
+      auth: { persistSession: false },
+      global: { fetch: resilientSupabaseFetch },
+    });
+  } catch (err) {
+    console.warn('Invalid Supabase configuration, falling back to local store:', err);
+    return null;
+  }
 }
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(
-    process.env.SUPABASE_URL?.trim() &&
+    normalizeSupabaseUrl(process.env.SUPABASE_URL) &&
       (process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim())
   );
 }

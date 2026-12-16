@@ -113,18 +113,24 @@ export function createExpressApp() {
 
   // Normalize incoming URLs across standard Express server, Vercel Serverless, and rewrites
   app.use((req, _res, next) => {
-    const matchedPathHeader =
-      (req.headers['x-matched-path'] as string) ||
-      (req.headers['x-vercel-matched-path'] as string) ||
-      (req.headers['x-invoke-path'] as string) ||
-      (req.headers['x-rewrite-url'] as string) ||
-      '';
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    const vercelPathParam = parsedUrl.searchParams.get('__vercel_path');
 
-    if (matchedPathHeader && matchedPathHeader.startsWith('/')) {
-      const queryIndex = req.url.indexOf('?');
-      const queryString = queryIndex !== -1 ? req.url.slice(queryIndex) : '';
-      const cleanHeaderPath = matchedPathHeader.split('?')[0];
-      req.url = `${cleanHeaderPath}${queryString}`;
+    if (vercelPathParam && vercelPathParam.startsWith('/')) {
+      parsedUrl.searchParams.delete('__vercel_path');
+      const remainingSearch = parsedUrl.searchParams.toString();
+      req.url = `${vercelPathParam}${remainingSearch ? `?${remainingSearch}` : ''}`;
+    } else {
+      const originalHeaderPath =
+        (req.headers['x-rewrite-url'] as string) ||
+        (req.headers['x-original-url'] as string) ||
+        (req.headers['x-forwarded-uri'] as string) ||
+        '';
+
+      if (originalHeaderPath && originalHeaderPath.startsWith('/')) {
+        const cleanHeaderPath = originalHeaderPath.split('?')[0];
+        req.url = `${cleanHeaderPath}${parsedUrl.search}`;
+      }
     }
 
     // Clean up any accidental /api/index.ts or /api/index prefixes

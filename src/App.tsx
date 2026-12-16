@@ -13,6 +13,7 @@ import type {
   ProductReview,
   StorefrontPayload,
 } from './types/domain';
+import { apiUrl } from './utils/api';
 import { registerCapacitorPushBridge } from './utils/pushClient';
 import { updateStorefrontSeo } from './utils/seo';
 
@@ -67,9 +68,12 @@ export default function App() {
 
   const loadStorefront = useCallback(async () => {
     try {
-      const res = await fetch('/api/storefront');
-      if (!res.ok) throw new Error('Failed to load storefront');
+      const res = await fetch(apiUrl('/api/storefront'));
+      if (!res.ok) throw new Error(`Failed to load storefront (${res.status})`);
       const data = (await res.json()) as StorefrontPayload;
+      if (!data || !Array.isArray(data.products) || !data.settings) {
+        throw new Error('Invalid storefront payload');
+      }
       setStorefront(data);
       setLoadError(null);
       setOfflineCachedAt(null);
@@ -114,7 +118,7 @@ export default function App() {
       const isCapacitor =
         typeof window !== 'undefined' &&
         Boolean((window as unknown as { Capacitor?: unknown }).Capacitor);
-      void fetch('/api/analytics/event', {
+      void fetch(apiUrl('/api/analytics/event'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
