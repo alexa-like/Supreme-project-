@@ -34,6 +34,14 @@ const IS_SERVERLESS = Boolean(
 
 const LOCAL_DATA_DIR = path.resolve(process.cwd(), 'data');
 const TMP_DATA_DIR = path.join(os.tmpdir(), 'supreme_store_data');
+const PLACEHOLDER_PRODUCT_IDS = new Set([
+  'prod-hypertesb',
+  'prod-protection-resin',
+  'prod-black-soap-cleansing',
+  'prod-spiritual-clarity-oil',
+  'prod-agbo-jedi-bitters',
+  'prod-space-cleansing-kit',
+]);
 
 let currentDataDir = IS_SERVERLESS ? TMP_DATA_DIR : LOCAL_DATA_DIR;
 let currentDbFile = path.join(currentDataDir, 'store.json');
@@ -136,7 +144,9 @@ function hydrateLocalState(parsed: Partial<LocalDatabaseState>): LocalDatabaseSt
       ? parsed.categories
       : seed.categories;
 
-  const products = (Array.isArray(parsed.products) ? parsed.products : seed.products).map((p) => {
+  const products = (Array.isArray(parsed.products) ? parsed.products : seed.products)
+    .filter((product) => !PLACEHOLDER_PRODUCT_IDS.has(product.id))
+    .map((p) => {
     const seedMatch = seed.products.find((sp) => sp.id === p.id || sp.slug === p.slug);
     return {
       ...p,
@@ -335,15 +345,49 @@ function mapSettingsRow(row: Record<string, unknown>, fallback: StoreSettings): 
   };
 }
 
+function getProviderEncryptionKey(): Buffer {
+  const secret = process.env.ADMIN_SESSION_SECRET?.trim();
+  if (!secret) throw new Error('Provider credential encryption is not configured.');
+  return crypto.createHash('sha256').update(secret).digest();
+}
+
+function encryptProviderApiKey(value: string): string {
+  const key = value.trim();
+  if (!key || key.startsWith('enc:v1:')) return key;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getProviderEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(key, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${Buffer.concat([iv, tag, encrypted]).toString('base64')}`;
+}
+
+function decryptProviderApiKey(value: unknown): string {
+  const stored = String(value ?? '');
+  if (!stored.startsWith('enc:v1:')) return stored;
+  const payload = Buffer.from(stored.slice(7), 'base64');
+  if (payload.length < 29) throw new Error('Stored provider credential is invalid.');
+  const iv = payload.subarray(0, 12);
+  const tag = payload.subarray(12, 28);
+  const encrypted = payload.subarray(28);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', getProviderEncryptionKey(), iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+}
+
 function mapAiProviderRow(row: Record<string, unknown>): AiProviderConfig {
   const statusRaw = String(row.last_status ?? 'untested');
+  const model = String(row.model ?? '');
+  const models = Array.isArray(row.models)
+    ? row.models.map(String).map((item) => item.trim()).filter(Boolean)
+    : [];
   return {
     id: String(row.id),
     name: String(row.name),
     providerType: row.provider_type === 'gemini' ? 'gemini' : 'openai_compatible',
     baseUrl: String(row.base_url ?? ''),
-    model: String(row.model ?? ''),
-    apiKey: String(row.api_key ?? ''),
+    model,
+    models: models.length ? models : model ? [model] : [],
+    apiKey: decryptProviderApiKey(row.api_key),
     priority: Number(row.priority ?? 1),
     active: row.active !== false,
     timeoutMs: Math.max(2000, Math.min(25000, Number(row.timeout_ms ?? 8000))),
@@ -1445,12 +1489,36 @@ export const store = {
         .from('ai_providers')
         .select('*')
         .order('priority', { ascending: true });
-      if (!error && data) {
-        return data.map((r) => mapAiProviderRow(r as Record<string, unknown>));
+      if (error || !data) throw new Error('AI provider storage is unavailable.');
+      if (data) {
+        const rows = data as Array<Record<string, unknown>>;
+        const providers = rows.map(mapAiProviderRow);
+        for (const row of rows) {
+          const storedKey = String(row.api_key ?? '');
+          if (storedKey && !storedKey.startsWith('enc:v1:')) {
+            await sb.from('ai_providers').update({ api_key: encryptProviderApiKey(storedKey) }).eq('id', String(row.id));
+          }
+        }
+        return providers;
       }
     }
-    const list = [...(readLocalState().aiProviders ?? [])].sort((a, b) => a.priority - b.priority);
-    return list;
+    const state = readLocalState();
+    const list = [...(state.aiProviders ?? [])].sort((a, b) => a.priority - b.priority);
+    let migratedPlaintextKey = false;
+    const providers = list.map((provider) => {
+      const storedKey = String(provider.apiKey ?? '');
+      if (storedKey && !storedKey.startsWith('enc:v1:')) migratedPlaintextKey = true;
+      return {
+        ...provider,
+        models: provider.models?.length ? provider.models : provider.model ? [provider.model] : [],
+        apiKey: decryptProviderApiKey(storedKey),
+      };
+    });
+    if (migratedPlaintextKey) {
+      state.aiProviders = providers.map((provider) => ({ ...provider, apiKey: encryptProviderApiKey(provider.apiKey) }));
+      writeLocalState(state);
+    }
+    return providers;
   },
 
   async createAiProvider(
@@ -1478,7 +1546,8 @@ export const store = {
           provider_type: provider.providerType,
           base_url: provider.baseUrl,
           model: provider.model,
-          api_key: provider.apiKey,
+          models: provider.models,
+          api_key: encryptProviderApiKey(provider.apiKey),
           priority: provider.priority,
           active: provider.active,
           timeout_ms: provider.timeoutMs,
@@ -1488,11 +1557,13 @@ export const store = {
         })
         .select()
         .single();
-      if (!error && data) return mapAiProviderRow(data as Record<string, unknown>);
+      if (error || !data) throw new Error('AI provider could not be saved to shared storage.');
+      return mapAiProviderRow(data as Record<string, unknown>);
     }
 
     const state = readLocalState();
-    state.aiProviders = [...(state.aiProviders ?? []), provider].sort(
+    const storedProvider = { ...provider, apiKey: encryptProviderApiKey(provider.apiKey) };
+    state.aiProviders = [...(state.aiProviders ?? []), storedProvider].sort(
       (a, b) => a.priority - b.priority
     );
     writeLocalState(state);
@@ -1511,7 +1582,8 @@ export const store = {
       if (patch.providerType !== undefined) dbPatch.provider_type = patch.providerType;
       if (patch.baseUrl !== undefined) dbPatch.base_url = patch.baseUrl;
       if (patch.model !== undefined) dbPatch.model = patch.model;
-      if (patch.apiKey !== undefined) dbPatch.api_key = patch.apiKey;
+      if (patch.models !== undefined) dbPatch.models = patch.models;
+      if (patch.apiKey !== undefined) dbPatch.api_key = encryptProviderApiKey(patch.apiKey);
       if (patch.priority !== undefined) dbPatch.priority = patch.priority;
       if (patch.active !== undefined) dbPatch.active = patch.active;
       if (patch.timeoutMs !== undefined) dbPatch.timeout_ms = patch.timeoutMs;
@@ -1526,24 +1598,30 @@ export const store = {
         .eq('id', id)
         .select()
         .single();
-      if (!error && data) return mapAiProviderRow(data as Record<string, unknown>);
+      if (error || !data) throw new Error('AI provider changes could not be saved to shared storage.');
+      return mapAiProviderRow(data as Record<string, unknown>);
     }
 
     const state = readLocalState();
     const list = state.aiProviders ?? [];
     const idx = list.findIndex((p) => p.id === id);
     if (idx === -1) return null;
-    list[idx] = { ...list[idx], ...patch, id, updatedAt: now };
+    const storedKey = patch.apiKey !== undefined
+      ? encryptProviderApiKey(patch.apiKey)
+      : list[idx].apiKey;
+    list[idx] = { ...list[idx], ...patch, apiKey: storedKey, id, updatedAt: now };
     state.aiProviders = [...list].sort((a, b) => a.priority - b.priority);
     writeLocalState(state);
-    return state.aiProviders.find((p) => p.id === id) ?? null;
+    const updated = state.aiProviders.find((p) => p.id === id);
+    return updated ? { ...updated, apiKey: decryptProviderApiKey(updated.apiKey) } : null;
   },
 
   async deleteAiProvider(id: string): Promise<boolean> {
     const sb = getSupabaseAdminClient();
     if (sb) {
       const { error } = await sb.from('ai_providers').delete().eq('id', id);
-      if (!error) return true;
+      if (error) throw new Error('AI provider could not be removed from shared storage.');
+      return true;
     }
     const state = readLocalState();
     const list = state.aiProviders ?? [];
@@ -1589,7 +1667,10 @@ export const store = {
     }
 
     const state = readLocalState();
-    state.aiProviders = normalized;
+    state.aiProviders = normalized.map((provider) => ({
+      ...provider,
+      apiKey: encryptProviderApiKey(provider.apiKey),
+    }));
     writeLocalState(state);
     return normalized;
   },

@@ -102,13 +102,6 @@ function buildModelsListUrl(baseUrl: string): string {
   return `${clean}/models`;
 }
 
-export function maskApiKey(key: string): string {
-  const trimmed = key.trim();
-  if (!trimmed) return '';
-  if (trimmed.length <= 8) return '••••••••';
-  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
-}
-
 export function sanitizeProviderForAdmin(provider: AiProviderConfig): AiProviderPublicView {
   return {
     id: provider.id,
@@ -116,8 +109,8 @@ export function sanitizeProviderForAdmin(provider: AiProviderConfig): AiProvider
     providerType: provider.providerType,
     baseUrl: provider.baseUrl,
     model: provider.model,
+    models: provider.models,
     hasApiKey: Boolean(provider.apiKey.trim()),
-    apiKeyPreview: maskApiKey(provider.apiKey),
     priority: provider.priority,
     active: provider.active,
     timeoutMs: provider.timeoutMs,
@@ -560,6 +553,68 @@ export async function fetchModelsForEndpoint(params: {
   }
 }
 
+export async function generateAdminProductAssist(params: {
+  kind: 'description' | 'image_brief';
+  name: string;
+  category: string;
+  description: string;
+  imageGoal?: string;
+  indications?: string[];
+  usageGuide?: string;
+  price?: number;
+}): Promise<{ text: string; provider: string }> {
+  const [allProviders, settings, products, deliveryZones, faqs] = await Promise.all([
+    store.getAiProviders(),
+    store.getSettings(),
+    store.getProducts(false),
+    store.getDeliveryZones(),
+    store.getFaqs(),
+  ]);
+  const candidates = allProviders
+    .filter((provider) => provider.active && (provider.providerType === 'gemini'
+      ? Boolean(provider.apiKey.trim() || process.env.GEMINI_API_KEY?.trim())
+      : Boolean(provider.baseUrl.trim() && provider.apiKey.trim())))
+    .sort((a, b) => a.priority - b.priority)
+    .flatMap((provider) => (provider.models.length ? provider.models : [provider.model]).map((model) => ({ ...provider, model })));
+  if (!candidates.length) throw new Error('Enable an AI provider with a saved API key before using product assistance.');
+
+  const catalogContext = buildBusinessContext({ settings, products, deliveryZones, faqs, language: 'en' });
+  const systemPrompt = [
+    'You are the private product-content assistant for the Supreme Talented admin team.',
+    'Use the provided live product catalog and store context. Do not invent ingredients, health claims, certifications, or product facts.',
+    'For descriptions, improve clarity and professionalism while preserving every supplied fact. Return only the revised description.',
+    'For image briefs, return a practical image-edit prompt for a human or compatible image editor. Do not claim you changed the image.',
+    catalogContext,
+  ].join('\\n\\n');
+  const productContext = [
+    `Task: ${params.kind}`,
+    `Product name: ${params.name}`,
+    `Category: ${params.category}`,
+    `Price: ${Number.isFinite(params.price) ? params.price : 'not provided'}`,
+    `Current description: ${params.description || 'not provided'}`,
+    `Known indications: ${(params.indications ?? []).join(', ') || 'not provided'}`,
+    `Usage guide: ${params.usageGuide || 'not provided'}`,
+    `Image editing goal: ${params.imageGoal || 'not provided'}`,
+  ].join('\\n');
+
+  const errors: string[] = [];
+  for (const provider of candidates) {
+    try {
+      const text = await invokeProvider({
+        provider,
+        systemPrompt,
+        history: [],
+        userMessage: productContext,
+        structuredJson: false,
+      });
+      return { text, provider: `${provider.name} · ${provider.model}` };
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : 'Provider request failed');
+    }
+  }
+  throw new Error(`All configured AI routes failed: ${errors.slice(0, 2).join('; ')}`);
+}
+
 export async function routeAssistantChat(params: {
   message: string;
   history: AssistantHistoryTurn[];
@@ -577,11 +632,14 @@ export async function routeAssistantChat(params: {
   ]);
 
   const activeProviders = allProviders
-    .filter((p) => p.active && (p.providerType === 'gemini' ? Boolean(p.apiKey.trim() || process.env.GEMINI_API_KEY?.trim()) : Boolean(p.baseUrl.trim() && p.model.trim())))
+    .filter((p) => p.active && (p.providerType === 'gemini' ? Boolean(p.apiKey.trim() || process.env.GEMINI_API_KEY?.trim()) : Boolean(p.baseUrl.trim() && (p.models.length > 0 || p.model.trim()))))
     .sort((a, b) => a.priority - b.priority);
 
+  const candidates: AiProviderConfig[] = activeProviders.flatMap((provider) =>
+    (provider.models.length ? provider.models : [provider.model]).map((model) => ({ ...provider, model }))
+  );
+
   // If no providers are added yet in Admin, allow server GEMINI_API_KEY fallback if configured
-  const candidates: AiProviderConfig[] = [...activeProviders];
   if (allProviders.length === 0 && process.env.GEMINI_API_KEY?.trim()) {
     const now = new Date().toISOString();
     candidates.push({
@@ -590,6 +648,7 @@ export async function routeAssistantChat(params: {
       providerType: 'gemini',
       baseUrl: '',
       model: 'gemini-4-hydrogen',
+      models: ['gemini-4-hydrogen'],
       apiKey: process.env.GEMINI_API_KEY.trim(),
       priority: 1,
       active: true,
@@ -635,7 +694,7 @@ export async function routeAssistantChat(params: {
         reply: parsed.reply,
         recommendedProducts: parsed.recommendedProducts,
         language,
-        providerUsed: provider.name,
+        providerUsed: `${provider.name} · ${provider.model}`,
         fallbackUsed: i > 0,
         latencyMs,
       };

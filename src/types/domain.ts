@@ -249,6 +249,7 @@ export interface AiProviderConfig {
   providerType: AiProviderType;
   baseUrl: string;
   model: string;
+  models: string[];
   apiKey: string;
   priority: number;
   active: boolean;
@@ -267,8 +268,8 @@ export interface AiProviderPublicView {
   providerType: AiProviderType;
   baseUrl: string;
   model: string;
+  models: string[];
   hasApiKey: boolean;
-  apiKeyPreview: string;
   priority: number;
   active: boolean;
   timeoutMs: number;

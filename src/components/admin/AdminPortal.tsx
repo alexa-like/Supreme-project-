@@ -16,6 +16,7 @@ import {
   Package,
   Plus,
   Printer,
+  Sparkles,
   QrCode,
   RefreshCw,
   Rocket,
@@ -176,7 +177,7 @@ export function AdminPortal({
   const [pSize, setPSize] = useState('750ml Bottle');
   const [pStock, setPStock] = useState('20');
   const [pLowStockThreshold, setPLowStockThreshold] = useState('5');
-  const [pImageUrl, setPImageUrl] = useState('/src/assets/images/product_hypertesb_elixir_1797360491527.jpg');
+  const [pImageUrl, setPImageUrl] = useState('');
   const [pIndications, setPIndications] = useState('');
   const [pUsage, setPUsage] = useState('');
   const [pUsageYo, setPUsageYo] = useState('');
@@ -186,6 +187,9 @@ export function AdminPortal({
   const [pTrending, setPTrending] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [productAiTask, setProductAiTask] = useState<'description' | 'image_brief' | null>(null);
+  const [imageEditGoal, setImageEditGoal] = useState('');
+  const [imageEditBrief, setImageEditBrief] = useState('');
 
   // Dynamic Categories Manager
   const [showCategoryManager, setShowCategoryManager] = useState(false);
@@ -194,10 +198,6 @@ export function AdminPortal({
   const [catDesc, setCatDesc] = useState('');
   const [savingCategory, setSavingCategory] = useState(false);
 
-  // Inventory quick adjustment
-  const [stockAdjustProduct, setStockAdjustProduct] = useState<Product | null>(null);
-  const [stockDelta, setStockDelta] = useState('10');
-  const [stockNote, setStockNote] = useState('Fresh Ogbomoso batch bottled');
 
   // QR Sticker Studio & Order Waybill / Print modals
   const [qrModalOpen, setQrModalOpen] = useState(false);
@@ -323,7 +323,9 @@ export function AdminPortal({
     setPSize('500ml Bottle');
     setPStock('25');
     setPLowStockThreshold('5');
-    setPImageUrl('/src/assets/images/product_hypertesb_elixir_1797360491527.jpg');
+    setPImageUrl('');
+    setImageEditGoal('');
+    setImageEditBrief('');
     setPIndications('');
     setPUsage('');
     setPUsageYo('');
@@ -346,6 +348,8 @@ export function AdminPortal({
     setPStock(String(p.stockCount));
     setPLowStockThreshold(String(p.lowStockThreshold ?? 5));
     setPImageUrl(p.imageUrl);
+    setImageEditGoal('');
+    setImageEditBrief('');
     setPIndications(p.indications.join(', '));
     setPUsage(p.usageGuide);
     setPUsageYo(p.usageGuideYo ?? '');
@@ -392,6 +396,43 @@ export function AdminPortal({
       }
     };
     reader.readAsDataURL(file);
+  }
+
+  async function handleProductAiAssist(kind: 'description' | 'image_brief') {
+    if (!adminToken) return;
+    setProductAiTask(kind);
+    setActionBanner(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/ai-assist/product'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          kind,
+          name: pName,
+          category: pCategory,
+          description: pDesc,
+          indications: pIndications.split(',').map((item) => item.trim()).filter(Boolean),
+          usageGuide: pUsage,
+          imageGoal: imageEditGoal,
+          price: Number(pPrice),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionBanner(data.error || 'Product AI assistance is unavailable.');
+        return;
+      }
+      if (kind === 'description') setPDesc(String(data.text ?? '').trim());
+      else setImageEditBrief(String(data.text ?? '').trim());
+      setActionBanner(`Suggestion prepared with ${data.provider || 'your AI route'}. Review it before saving.`);
+    } catch {
+      setActionBanner('Could not reach the configured AI providers.');
+    } finally {
+      setProductAiTask(null);
+    }
   }
 
   async function handleSaveProduct(e: FormEvent) {
@@ -514,39 +555,6 @@ export function AdminPortal({
     }
   }
 
-  async function handleSubmitStockAdjust(e: FormEvent) {
-    e.preventDefault();
-    if (!adminToken || !stockAdjustProduct) return;
-    const delta = Math.round(Number(stockDelta));
-    if (!Number.isFinite(delta) || delta === 0) {
-      setActionBanner('Enter a non-zero quantity adjustment (e.g. 10 or -2).');
-      return;
-    }
-    const res = await fetch(apiUrl(`/api/admin/products/${stockAdjustProduct.id}/stock`), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({
-        delta,
-        reason: delta > 0 ? 'restock' : 'manual_adjustment',
-        note: stockNote.trim() || undefined,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setActionBanner(data.error || 'Stock update failed.');
-      return;
-    }
-    setActionBanner(
-      `${stockAdjustProduct.name} stock updated (${delta > 0 ? `+${delta}` : delta}) → ${data.product.stockCount} units.`
-    );
-    setStockAdjustProduct(null);
-    await fetchOverview();
-    onCatalogMutated();
-  }
-
   async function handleDeleteProduct(id: string) {
     if (!adminToken) return;
     const res = await fetch(apiUrl(`/api/admin/products/${id}`), {
@@ -624,7 +632,7 @@ export function AdminPortal({
     }
   }
 
-  async function handleUpdateZone(zone: DeliveryZone, fee: number, eta: string) {
+  async function handleUpdateZone(zone: DeliveryZone, fee: number, eta: string, active = zone.active) {
     if (!adminToken) return;
     const res = await fetch(apiUrl(`/api/admin/delivery-zones/${zone.id}`), {
       method: 'PUT',
@@ -632,7 +640,7 @@ export function AdminPortal({
         'Content-Type': 'application/json',
         Authorization: `Bearer ${adminToken}`,
       },
-      body: JSON.stringify({ fee, eta, active: zone.active }),
+      body: JSON.stringify({ fee, eta, active }),
     });
     if (res.ok) {
       setActionBanner(`Updated delivery zone ${zone.name}.`);
@@ -1067,13 +1075,6 @@ export function AdminPortal({
                             .join(' · ')}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('products')}
-                        className="rounded border border-amber-400 bg-white px-3 py-1 font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
-                      >
-                        Restock Now
-                      </button>
                     </div>
                   )}
 
@@ -1495,6 +1496,7 @@ export function AdminPortal({
                             <input
                               id="prod-image-url"
                               type="text"
+                              required
                               value={pImageUrl}
                               onChange={(e) => setPImageUrl(e.target.value)}
                               className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-xs"
@@ -1526,14 +1528,64 @@ export function AdminPortal({
                         </div>
                       </div>
 
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+                        <div className="flex items-start gap-3">
+                          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#143326]" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <label htmlFor="product-image-goal" className="block text-xs font-semibold text-slate-800">
+                              AI image edit direction
+                            </label>
+                            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                              Uses this product and the current catalog to draft a focused edit prompt. It won&apos;t alter the image file.
+                            </p>
+                            <textarea
+                              id="product-image-goal"
+                              rows={2}
+                              value={imageEditGoal}
+                              onChange={(event) => setImageEditGoal(event.target.value)}
+                              placeholder="Describe the change, e.g. cleaner background and natural studio lighting"
+                              className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleProductAiAssist('image_brief')}
+                              disabled={productAiTask !== null || imageEditGoal.trim().length < 5}
+                              className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-[#143326] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1B4332] disabled:opacity-50 cursor-pointer"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                              {productAiTask === 'image_brief' ? 'Preparing edit direction…' : 'Draft image edit prompt'}
+                            </button>
+                            {imageEditBrief && (
+                              <div className="mt-3 rounded-md border border-slate-200 bg-white p-3">
+                                <p className="text-xs font-semibold text-slate-700">AI edit prompt</p>
+                                <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{imageEditBrief}</p>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div>
-                          <label htmlFor="prod-desc" className="block text-xs font-semibold text-slate-700">
-                            Description (English)
-                          </label>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label htmlFor="prod-desc" className="block text-xs font-semibold text-slate-700">
+                              Description (English)
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => void handleProductAiAssist('description')}
+                              disabled={productAiTask !== null || pDesc.trim().length < 10}
+                              className="inline-flex items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                              {productAiTask === 'description' ? 'Enhancing…' : 'Enhance with AI'}
+                            </button>
+                          </div>
                           <textarea
                             id="prod-desc"
                             rows={2}
+                            minLength={10}
+                            required
                             value={pDesc}
                             onChange={(e) => setPDesc(e.target.value)}
                             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
@@ -1641,62 +1693,6 @@ export function AdminPortal({
                     </form>
                   )}
 
-                  {/* Quick Stock Restock / Adjustment Bar */}
-                  {stockAdjustProduct && (
-                    <form
-                      onSubmit={handleSubmitStockAdjust}
-                      className="flex flex-wrap items-end justify-between gap-3 rounded-lg border border-[#143326]/25 bg-emerald-50/50 p-4"
-                    >
-                      <div className="min-w-[180px]">
-                        <p className="text-xs font-semibold text-[#143326]">
-                          Adjust Stock: {stockAdjustProduct.name}
-                        </p>
-                        <p className="text-xs text-slate-600">
-                          Current stock: <span className="font-mono-num font-semibold">{stockAdjustProduct.stockCount}</span> units
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-end gap-2">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-700">
-                            Qty Change (+/-)
-                          </label>
-                          <input
-                            type="number"
-                            required
-                            value={stockDelta}
-                            onChange={(e) => setStockDelta(e.target.value)}
-                            className="mt-1 w-24 rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono-num text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-700">
-                            Audit Note
-                          </label>
-                          <input
-                            type="text"
-                            value={stockNote}
-                            onChange={(e) => setStockNote(e.target.value)}
-                            placeholder="e.g. Fresh Ogbomoso batch"
-                            className="mt-1 w-52 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                          />
-                        </div>
-                        <button
-                          type="submit"
-                          className="rounded bg-[#143326] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1B4332] cursor-pointer"
-                        >
-                          Apply Stock Update
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setStockAdjustProduct(null)}
-                          className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
                   <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
                     <table className="w-full text-left text-sm">
                       <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -1746,16 +1742,6 @@ export function AdminPortal({
                               </td>
                               <td className="px-4 py-3 text-right">
                                 <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setStockAdjustProduct(product);
-                                      setStockDelta('10');
-                                    }}
-                                    className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
-                                  >
-                                    +Stock
-                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -2097,10 +2083,18 @@ export function AdminPortal({
                         >
                           <div>
                             <p className="font-medium text-slate-900">{zone.name}</p>
-                            <p className="text-xs text-slate-500">{zone.eta}</p>
+                            <p className="text-xs text-slate-500">{zone.eta} · {zone.active ? 'Available at checkout' : 'Hidden from checkout'}</p>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono-num font-semibold">{formatNaira(zone.fee)}</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleUpdateZone(zone, zone.fee, zone.eta, !zone.active)}
+                              aria-pressed={zone.active}
+                              className={`rounded border px-2.5 py-1 text-xs font-semibold cursor-pointer ${zone.active ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600'}`}
+                            >
+                              {zone.active ? 'Enabled' : 'Disabled'} · {zone.active ? 'Turn off' : 'Turn on'}
+                            </button>
                             <button
                               type="button"
                               onClick={() => void handleUpdateZone(zone, zone.fee + 500, zone.eta)}

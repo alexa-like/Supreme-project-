@@ -185,6 +185,7 @@ create table if not exists public.ai_providers (
   provider_type text not null default 'openai_compatible' check (provider_type in ('openai_compatible', 'gemini')),
   base_url text not null default '',
   model text not null,
+  models jsonb not null default '[]'::jsonb,
   api_key text not null default '',
   priority integer not null default 1,
   active boolean not null default true,
@@ -228,6 +229,8 @@ alter table public.product_reviews enable row level security;
 alter table public.inventory_logs enable row level security;
 alter table public.push_subscriptions enable row level security;
 alter table public.ai_providers enable row level security;
+revoke all on table public.ai_providers from anon, authenticated;
+grant select, insert, update, delete on table public.ai_providers to service_role;
 alter table public.app_updates enable row level security;
 
 create policy "Public read active categories" on public.categories for select using (active = true);

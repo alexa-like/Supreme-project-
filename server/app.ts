@@ -23,6 +23,7 @@ import {
 } from '../src/utils/commerce';
 import {
   fetchModelsForEndpoint,
+  generateAdminProductAssist,
   routeAssistantChat,
   sanitizeProviderForAdmin,
   testAiProviderConnection,
@@ -1070,6 +1071,46 @@ export function createExpressApp() {
     }
   });
 
+  app.post('/api/admin/ai-assist/product', requireAdmin, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const kind = body.kind === 'image_brief' ? 'image_brief' : body.kind === 'description' ? 'description' : null;
+      const name = String(body.name ?? '').trim().slice(0, 160);
+      const category = String(body.category ?? '').trim().slice(0, 100);
+      const description = String(body.description ?? '').trim().slice(0, 2500);
+      const imageGoal = String(body.imageGoal ?? '').trim().slice(0, 800);
+      const indications = Array.isArray(body.indications)
+        ? body.indications.map((item: unknown) => String(item).trim().slice(0, 100)).filter(Boolean).slice(0, 12)
+        : [];
+      if (!kind || name.length < 2) {
+        res.status(400).json({ error: 'Choose a product and an assistance type.' });
+        return;
+      }
+      if (kind === 'description' && description.length < 10) {
+        res.status(400).json({ error: 'Write a few product details before asking AI to enhance them.' });
+        return;
+      }
+      if (kind === 'image_brief' && imageGoal.length < 5) {
+        res.status(400).json({ error: 'Describe the image change you want.' });
+        return;
+      }
+      const result = await generateAdminProductAssist({
+        kind,
+        name,
+        category,
+        description,
+        imageGoal,
+        indications,
+        usageGuide: String(body.usageGuide ?? '').trim().slice(0, 1000),
+        price: Number.isFinite(Number(body.price)) ? Number(body.price) : undefined,
+      });
+      res.json(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Product AI assistance failed.';
+      res.status(503).json({ error: message });
+    }
+  });
+
   app.post('/api/admin/products', requireAdmin, async (req, res) => {
     try {
       const b = req.body ?? {};
@@ -1082,7 +1123,7 @@ export function createExpressApp() {
       const price = Number(b.price);
       const costPrice = b.costPrice !== undefined && b.costPrice !== '' ? Math.max(0, Number(b.costPrice)) : 0;
       const category = String(b.category ?? 'Healing').trim();
-      const imageUrl = String(b.imageUrl ?? '/src/assets/images/product_hypertesb_elixir_1797360491527.jpg').trim();
+      const imageUrl = String(b.imageUrl ?? '').trim();
       const sizeLabel = String(b.sizeLabel ?? 'Standard').trim() || 'Standard';
       const usageGuide = String(b.usageGuide ?? '').trim();
       const usageGuideYo = b.usageGuideYo ? String(b.usageGuideYo).trim() : undefined;
@@ -1099,6 +1140,10 @@ export function createExpressApp() {
         res.status(400).json({ error: 'Product name must be at least 2 characters.' });
         return;
       }
+      if (description.length < 10) {
+        res.status(400).json({ error: 'Add a product description of at least 10 characters.' });
+        return;
+      }
       if (!Number.isFinite(price) || price <= 0) {
         res.status(400).json({ error: 'Enter a valid price in Naira.' });
         return;
@@ -1110,8 +1155,8 @@ export function createExpressApp() {
         res.status(400).json({ error: 'Select an existing category or add it first.' });
         return;
       }
-      if (!isSafeMediaUrl(imageUrl)) {
-        res.status(400).json({ error: 'Provide a valid image URL or uploaded image.' });
+      if (!imageUrl || !isSafeMediaUrl(imageUrl)) {
+        res.status(400).json({ error: 'Upload a product image or provide a valid image URL.' });
         return;
       }
 
@@ -1121,7 +1166,7 @@ export function createExpressApp() {
         nameYo,
         subtitle,
         subtitleYo,
-        description: description || 'Traditional Nigerian herbal wellness formulation.',
+        description,
         descriptionYo,
         price,
         costPrice,
@@ -1481,7 +1526,33 @@ export function createExpressApp() {
         res.status(400).json({ error: result.error, models: [] });
         return;
       }
-      res.json(result);
+      const requestedModel = String(b.model ?? '').trim();
+      const verifiedModel = result.models.includes(requestedModel) ? requestedModel : result.models[0];
+      let modelVerified = false;
+      let verificationError: string | undefined;
+      if (verifiedModel) {
+        const stored = b.providerId
+          ? (await store.getAiProviders()).find((provider) => provider.id === String(b.providerId))
+          : undefined;
+        const probe = {
+          id: stored?.id ?? 'unsaved-model-probe',
+          name: stored?.name ?? 'New provider model check',
+          providerType,
+          baseUrl: providerType === 'openai_compatible' ? (baseUrl || stored?.baseUrl || '') : '',
+          model: verifiedModel,
+          models: [verifiedModel],
+          apiKey: apiKey || stored?.apiKey || '',
+          priority: stored?.priority ?? 1,
+          active: true,
+          timeoutMs: Math.min(stored?.timeoutMs ?? 8000, 10000),
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        const probeResult = await testAiProviderConnection(probe);
+        modelVerified = probeResult.ok;
+        verificationError = probeResult.error;
+      }
+      res.json({ ...result, verifiedModel, modelVerified, verificationError });
     } catch {
       res.status(500).json({ error: 'Failed to fetch available models.', models: [] });
     }
@@ -1494,7 +1565,12 @@ export function createExpressApp() {
       const providerType: AiProviderType =
         b.providerType === 'gemini' ? 'gemini' : 'openai_compatible';
       const rawBaseUrl = String(b.baseUrl ?? '').trim();
-      const model = String(b.model ?? '').trim();
+      const requestedModels = Array.isArray(b.models)
+        ? b.models.map((item: unknown) => String(item).trim()).filter(Boolean)
+        : [];
+      const modelInput = String(b.model ?? '').trim();
+      const models = Array.from(new Set([modelInput, ...requestedModels].filter(Boolean))).slice(0, 20);
+      const model = models[0] ?? '';
       const apiKey = String(b.apiKey ?? '').trim();
       const active = b.active !== false;
       const timeoutMs = Math.max(2000, Math.min(25000, Number(b.timeoutMs ?? 8000)));
@@ -1530,6 +1606,7 @@ export function createExpressApp() {
         providerType,
         baseUrl: normalizedBaseUrl,
         model,
+        models,
         apiKey,
         active,
         timeoutMs,
@@ -1585,13 +1662,24 @@ export function createExpressApp() {
         }
         patch.name = name;
       }
-      if (b.model !== undefined) {
+      if (b.models !== undefined) {
+        const models = Array.isArray(b.models)
+          ? Array.from(new Set(b.models.map((item: unknown) => String(item).trim()).filter(Boolean))).slice(0, 20)
+          : [];
+        if (models.length === 0) {
+          res.status(400).json({ error: 'Add at least one valid model.' });
+          return;
+        }
+        patch.models = models;
+        patch.model = models[0];
+      } else if (b.model !== undefined) {
         const model = String(b.model).trim();
         if (!model) {
           res.status(400).json({ error: 'Model name is required.' });
           return;
         }
         patch.model = model;
+        patch.models = [model];
       }
       if (b.baseUrl !== undefined) {
         if (nextType === 'openai_compatible') {
