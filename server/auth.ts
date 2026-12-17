@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 
-const runtimeSecret = process.env.ADMIN_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+function getRuntimeSecret(): string | null {
+  return process.env.ADMIN_SESSION_SECRET?.trim() || null;
+}
+
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
 export interface AdminTokenPayload {
@@ -33,6 +36,11 @@ export function verifyPlainEnvPassword(input: string, envPass: string): boolean 
 }
 
 export function createSessionToken(email: string): string {
+  const runtimeSecret = getRuntimeSecret();
+  if (!runtimeSecret) {
+    throw new Error('ADMIN_SESSION_SECRET must be configured before issuing admin sessions.');
+  }
+
   const payload: AdminTokenPayload = {
     sub: 'admin',
     email,
@@ -45,6 +53,9 @@ export function createSessionToken(email: string): string {
 
 export function verifySessionToken(token: string | undefined | null): AdminTokenPayload | null {
   if (!token || typeof token !== 'string') return null;
+  const runtimeSecret = getRuntimeSecret();
+  if (!runtimeSecret) return null;
+
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;

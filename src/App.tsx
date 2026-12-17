@@ -15,7 +15,7 @@ import type {
   ProductReview,
   StorefrontPayload,
 } from './types/domain';
-import { apiUrl, getApiBaseUrl, hasBakedBackendUrl, isCapacitorNative } from './utils/api';
+import { apiUrl, getApiBaseUrl, isCapacitorNative } from './utils/api';
 import { registerCapacitorPushBridge } from './utils/pushClient';
 import { updateStorefrontSeo } from './utils/seo';
 
@@ -323,7 +323,7 @@ export default function App() {
           >
             Retry Connection
           </button>
-          {!hasBakedBackendUrl() && isCapacitorNative() && (
+          {isCapacitorNative() && (
             <BackendConnectCard onConnected={() => void loadStorefront()} />
           )}
         </div>

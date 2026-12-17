@@ -730,7 +730,8 @@ export function AdminPortal({
     const needsSetup = statusInfo?.needsSetup ?? false;
     const isNativeOrStandalone = standaloneMode || isCapacitorNative();
     const shouldShowServerCard =
-      isNativeOrStandalone && (showServerConfig || !getApiBaseUrl());
+      isNativeOrStandalone &&
+      (showServerConfig || !getApiBaseUrl() || authError?.includes('Unable to reach') === true);
 
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 py-12">

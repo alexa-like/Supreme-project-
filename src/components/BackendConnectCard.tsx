@@ -7,13 +7,15 @@ import {
   testBackendHealth,
 } from '../utils/api';
 
+const DEFAULT_BACKEND_URL = 'https://supreme.alexstudiohq.com';
+
 interface BackendConnectCardProps {
   onConnected: () => void;
   compact?: boolean;
 }
 
 export function BackendConnectCard({ onConnected, compact = false }: BackendConnectCardProps) {
-  const [urlInput, setUrlInput] = useState(() => getApiBaseUrl() || 'https://');
+  const [urlInput, setUrlInput] = useState(() => getApiBaseUrl() || DEFAULT_BACKEND_URL);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -41,7 +43,7 @@ export function BackendConnectCard({ onConnected, compact = false }: BackendConn
 
   function handleReset() {
     setSavedBackendUrl('');
-    setUrlInput(getApiBaseUrl() || 'https://');
+    setUrlInput(getApiBaseUrl() || DEFAULT_BACKEND_URL);
     setError(null);
     setSuccessMsg(null);
     onConnected();
@@ -70,16 +72,19 @@ export function BackendConnectCard({ onConnected, compact = false }: BackendConn
       </div>
 
       <p className="mt-1 text-[11px] leading-relaxed text-[#16241D]/70">
-        Enter your permanent Vercel website URL (e.g. <span className="font-mono-num">https://your-site.vercel.app</span>) so this app syncs live products, orders, and AI routing.
+        Use the public site URL, not a protected deployment URL (e.g.{' '}
+        <span className="font-mono-num">https://supreme.alexstudiohq.com</span>), so this app can
+        reach products, orders, and updates.
       </p>
 
       <form onSubmit={handleConnect} className="mt-2.5 flex flex-col gap-2 sm:flex-row">
         <input
           type="url"
+          aria-label="Public backend URL"
           required
           value={urlInput}
           onChange={(e) => setUrlInput(e.target.value)}
-          placeholder="https://your-site.vercel.app"
+          placeholder="https://supreme.alexstudiohq.com"
           className="min-w-0 flex-1 rounded-md border border-[#143326]/20 bg-white px-3 py-2 font-mono-num text-xs text-[#16241D] focus:border-[#143326] focus:outline-none"
         />
         <button

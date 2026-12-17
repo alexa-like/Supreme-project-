@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server/api.ts --bundle --platform=node --format=esm --target=node20 --outfile=api/index.js --external:express --external:@supabase/supabase-js --external:web-push",
+    "build": "vite build && esbuild server/api.ts --bundle --platform=node --format=esm --target=node20 --outfile=api/index.js --external:express --external:@supabase/supabase-js --external:@google/genai --external:web-push",
     "build:admin": "vite build --mode admin",
     "start": "node server.ts",
     "preview": "vite preview",
