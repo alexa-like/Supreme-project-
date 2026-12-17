@@ -46,15 +46,15 @@ jobs:
       - name: Build Customer storefront production bundle
         env:
           CAPACITOR_BUILD: 'true'
-          VITE_API_BASE_URL: ${{ github.event.inputs.backend_url || secrets.BACKEND_API_URL || vars.BACKEND_API_URL || secrets.VITE_API_BASE_URL || vars.VITE_API_BASE_URL || secrets.VERCEL_BACKEND_URL || vars.VERCEL_BACKEND_URL || '' }}
+          VITE_API_BASE_URL: ${{ github.event.inputs.backend_url || 'https://supreme.alexstudiohq.com' }}
           VITE_APP_VERSION_CODE: ${{ github.run_number }}
           VITE_APP_VERSION_NAME: 1.0.${{ github.run_number }}
         run: |
           if [ -z "$VITE_API_BASE_URL" ]; then
-            echo "::warning::BACKEND_API_URL secret/variable is not set; mobile app will prompt for server URL on first launch."
-          else
-            echo "Baking live Vercel backend URL into Customer APK."
+            echo "::error::A public backend URL is required to build the Customer APK."
+            exit 1
           fi
+          echo "Building Customer APK with its public backend endpoint."
           npm run build
 
       - name: Generate and sync Customer Android project

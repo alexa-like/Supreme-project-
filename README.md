@@ -25,6 +25,7 @@ Runs the Express + Vite full-stack server on `http://localhost:3000`.
    - `SUPABASE_SERVICE_ROLE_KEY`
    - `SUPABASE_STORAGE_BUCKET=product-images`
    - `ADMIN_PASSWORD` (optional; if unset, the first-run Admin Claim screen lets you initialize an `scrypt`-hashed admin password)
+   - `ADMIN_SESSION_SECRET` (required for stable serverless admin sessions; keep it identical across deployed instances)
 
 ## 3. Vercel Deployment
 - `vercel.json` routes `/api/*` to `/api/index.ts` and serves the built `dist/` SPA + PWA.
@@ -32,7 +33,7 @@ Runs the Express + Vite full-stack server on `http://localhost:3000`.
 
 ## 4. Android APK & Google Play AAB (GitHub Actions)
 - Workflow: `.github/workflows/build-android.yml`
-- Set Repository Variable `BACKEND_API_URL` to your deployed Vercel URL so the Android app syncs live products, delivery fees, and settings from `/api/mobile/bootstrap`.
+- APK workflows use the public custom domain `https://supreme.alexstudiohq.com` by default. To override it for a manual build, pass the `backend_url` input in GitHub Actions; use a public custom domain, not a protected `*.vercel.app` deployment URL. The Customer and Admin APKs call the same `/api/*` backend.
 - For Play Store release signing, add Repository Secrets:
   - `ANDROID_KEYSTORE_BASE64`
   - `ANDROID_KEYSTORE_PASSWORD`

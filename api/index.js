@@ -234,164 +234,13 @@ function computeAnalyticsSummary(events, orders, products, consultations, review
   };
 }
 
-// server/auth.ts
-import crypto from "node:crypto";
-var runtimeSecret = process.env.ADMIN_SESSION_SECRET || crypto.randomBytes(32).toString("hex");
-var SESSION_TTL_MS = 1e3 * 60 * 60 * 12;
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${derived}`;
-}
-function verifyPassword(password, storedHash) {
-  const parts = storedHash.split(":");
-  if (parts.length !== 2) return false;
-  const [salt, originalHex] = parts;
-  if (!salt || !originalHex) return false;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const original = Buffer.from(originalHex, "hex");
-  if (derived.length !== original.length) return false;
-  return crypto.timingSafeEqual(derived, original);
-}
-function verifyPlainEnvPassword(input, envPass) {
-  const inputBuf = crypto.createHash("sha256").update(input).digest();
-  const envBuf = crypto.createHash("sha256").update(envPass).digest();
-  return crypto.timingSafeEqual(inputBuf, envBuf);
-}
-function createSessionToken(email) {
-  const payload = {
-    sub: "admin",
-    email,
-    exp: Date.now() + SESSION_TTL_MS
-  };
-  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = crypto.createHmac("sha256", runtimeSecret).update(encoded).digest("base64url");
-  return `${encoded}.${sig}`;
-}
-function verifySessionToken(token) {
-  if (!token || typeof token !== "string") return null;
-  const parts = token.split(".");
-  if (parts.length !== 2) return null;
-  const [encoded, sig] = parts;
-  if (!encoded || !sig) return null;
-  const expectedSig = crypto.createHmac("sha256", runtimeSecret).update(encoded).digest("base64url");
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expectedBuf.length) return null;
-  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-    if (!parsed || typeof parsed.exp !== "number" || parsed.exp < Date.now()) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-// server/push.ts
-import * as webPush from "web-push";
-function getPushConfig() {
-  const pub = process.env.VAPID_PUBLIC_KEY?.trim() || null;
-  const priv = process.env.VAPID_PRIVATE_KEY?.trim() || null;
-  const subject = process.env.VAPID_SUBJECT?.trim() || "mailto:adebayoyekeen6@gmail.com";
-  const fcm = process.env.FCM_SERVER_KEY?.trim() || null;
-  const webPushConfigured = Boolean(pub && priv);
-  if (webPushConfigured && pub && priv) {
-    try {
-      webPush.setVapidDetails(subject, pub, priv);
-    } catch (err) {
-      console.warn("Invalid VAPID configuration:", err);
-    }
-  }
-  return {
-    webPushConfigured,
-    fcmConfigured: Boolean(fcm),
-    vapidPublicKey: pub
-  };
-}
-async function dispatchToRecords(records, payload) {
-  const config = getPushConfig();
-  const fcmServerKey = process.env.FCM_SERVER_KEY?.trim();
-  let sent = 0;
-  let failed = 0;
-  let webAttempted = 0;
-  let fcmAttempted = 0;
-  for (const sub of records) {
-    if (sub.kind === "web" && sub.endpoint && sub.keys && config.webPushConfigured) {
-      webAttempted += 1;
-      try {
-        await webPush.sendNotification(
-          {
-            endpoint: sub.endpoint,
-            keys: sub.keys
-          },
-          JSON.stringify({
-            title: payload.title,
-            body: payload.body,
-            url: payload.url || "/#track-order",
-            icon: "/pwa-192x192.png"
-          })
-        );
-        sent += 1;
-      } catch {
-        failed += 1;
-      }
-    } else if (sub.kind === "fcm" && sub.fcmToken && fcmServerKey) {
-      fcmAttempted += 1;
-      try {
-        const res = await fetch("https://fcm.googleapis.com/fcm/send", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `key=${fcmServerKey}`
-          },
-          body: JSON.stringify({
-            to: sub.fcmToken,
-            notification: {
-              title: payload.title,
-              body: payload.body
-            },
-            data: {
-              url: payload.url || "/#track-order"
-            }
-          })
-        });
-        if (res.ok) sent += 1;
-        else failed += 1;
-      } catch {
-        failed += 1;
-      }
-    }
-  }
-  return { sent, failed, webAttempted, fcmAttempted };
-}
-async function sendOrderStatusPush(subscriptions, order) {
-  const targetPhone = normalizePhoneDigits(order.customerPhone);
-  const targetCode = order.trackingCode.trim().toUpperCase();
-  const matching = subscriptions.filter((sub) => {
-    const codeMatch = sub.trackingCode && sub.trackingCode.trim().toUpperCase() === targetCode;
-    const phoneMatch = sub.customerPhone && normalizePhoneDigits(sub.customerPhone) === targetPhone;
-    return Boolean(codeMatch || phoneMatch);
-  });
-  if (matching.length === 0) {
-    return { sent: 0, failed: 0, webAttempted: 0, fcmAttempted: 0 };
-  }
-  const body = order.waybillNumber ? `Order ${order.trackingCode} is now ${order.status} (Waybill: ${order.waybillNumber}).` : `Order ${order.trackingCode} has been updated to ${order.status}.`;
-  return dispatchToRecords(matching, {
-    title: "Supreme Talented \xB7 Order Update",
-    body,
-    url: `/?track=${encodeURIComponent(order.trackingCode)}#track-order`
-  });
-}
-async function broadcastPush(subscriptions, payload) {
-  return dispatchToRecords(subscriptions, payload);
-}
+// server/aiRouter.ts
+import { GoogleGenAI } from "@google/genai";
+import net from "node:net";
 
 // server/store.ts
 import { createClient } from "@supabase/supabase-js";
-import crypto2 from "node:crypto";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -1066,7 +915,33 @@ function createInitialSeedState() {
     pushSubscriptions: [],
     analyticsEvents,
     settings,
-    adminCredential: null
+    adminCredential: null,
+    aiProviders: [],
+    appUpdates: {
+      githubRepo: process.env.GITHUB_REPO?.trim() || "alexa-like/Supreme-project-",
+      autoSyncGithub: true,
+      customer: {
+        target: "customer",
+        versionCode: 1,
+        versionName: "1.0.1",
+        apkUrl: "",
+        releaseNotes: "Initial Supreme Talented Customer Android release.",
+        mandatory: false,
+        publishedAt: now,
+        source: "manual"
+      },
+      admin: {
+        target: "admin",
+        versionCode: 1,
+        versionName: "1.0.1",
+        apkUrl: "",
+        releaseNotes: "Initial Supreme Admin Operations Android release.",
+        mandatory: false,
+        publishedAt: now,
+        source: "manual"
+      },
+      updatedAt: now
+    }
   };
 }
 
@@ -1200,7 +1075,14 @@ function hydrateLocalState(parsed) {
     pushSubscriptions: Array.isArray(parsed.pushSubscriptions) ? parsed.pushSubscriptions : [],
     analyticsEvents: Array.isArray(parsed.analyticsEvents) ? parsed.analyticsEvents : seed.analyticsEvents,
     settings: parsed.settings ? { ...seed.settings, ...parsed.settings } : seed.settings,
-    adminCredential: parsed.adminCredential ?? null
+    adminCredential: parsed.adminCredential ?? null,
+    aiProviders: Array.isArray(parsed.aiProviders) ? parsed.aiProviders : [],
+    appUpdates: parsed.appUpdates ? {
+      ...seed.appUpdates,
+      ...parsed.appUpdates,
+      customer: { ...seed.appUpdates.customer, ...parsed.appUpdates.customer ?? {} },
+      admin: { ...seed.appUpdates.admin, ...parsed.appUpdates.admin ?? {} }
+    } : seed.appUpdates
   };
 }
 function readLocalState() {
@@ -1332,6 +1214,26 @@ function mapSettingsRow(row, fallback) {
     updatedAt: String(row.updated_at ?? fallback.updatedAt)
   };
 }
+function mapAiProviderRow(row) {
+  const statusRaw = String(row.last_status ?? "untested");
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    providerType: row.provider_type === "gemini" ? "gemini" : "openai_compatible",
+    baseUrl: String(row.base_url ?? ""),
+    model: String(row.model ?? ""),
+    apiKey: String(row.api_key ?? ""),
+    priority: Number(row.priority ?? 1),
+    active: row.active !== false,
+    timeoutMs: Math.max(2e3, Math.min(25e3, Number(row.timeout_ms ?? 8e3))),
+    lastStatus: statusRaw === "ok" || statusRaw === "error" ? statusRaw : "untested",
+    lastLatencyMs: row.last_latency_ms !== void 0 && row.last_latency_ms !== null ? Number(row.last_latency_ms) : void 0,
+    lastError: row.last_error ? String(row.last_error) : void 0,
+    lastTestedAt: row.last_tested_at ? String(row.last_tested_at) : void 0,
+    createdAt: String(row.created_at ?? (/* @__PURE__ */ new Date()).toISOString()),
+    updatedAt: String(row.updated_at ?? (/* @__PURE__ */ new Date()).toISOString())
+  };
+}
 var store = {
   async getCategories(includeInactive = false) {
     const sb = getSupabaseAdminClient();
@@ -1350,7 +1252,7 @@ var store = {
     const state = readLocalState();
     const category = {
       ...input,
-      id: `cat-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `cat-${crypto.randomUUID().slice(0, 8)}`,
       sortOrder: state.categories.length + 1,
       createdAt: (/* @__PURE__ */ new Date()).toISOString()
     };
@@ -1425,7 +1327,7 @@ var store = {
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const product = {
       ...input,
-      id: `prod-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `prod-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: now,
       updatedAt: now
     };
@@ -1538,7 +1440,7 @@ var store = {
     const updated = await this.updateProduct(current.id, { stockCount: newStock });
     if (!updated) return null;
     const log = {
-      id: `inv-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `inv-${crypto.randomUUID().slice(0, 8)}`,
       productId: current.id,
       productName: current.name,
       delta: actualDelta,
@@ -1636,7 +1538,7 @@ var store = {
       statusHistory: orderInput.statusHistory ?? [
         { status: orderInput.status, timestamp: now, note: "Order logged at checkout." }
       ],
-      id: `ord-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `ord-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: now,
       updatedAt: now
     };
@@ -1772,7 +1674,7 @@ var store = {
   async createConsultation(input) {
     const item = {
       ...input,
-      id: `con-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `con-${crypto.randomUUID().slice(0, 8)}`,
       status: "New",
       createdAt: (/* @__PURE__ */ new Date()).toISOString()
     };
@@ -1847,7 +1749,7 @@ var store = {
   async createFaq(input) {
     const state = readLocalState();
     const faq = {
-      id: `faq-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `faq-${crypto.randomUUID().slice(0, 8)}`,
       question: input.question,
       answer: input.answer,
       sortOrder: state.faqs.length + 1,
@@ -1907,7 +1809,7 @@ var store = {
   },
   async createGalleryItem(input) {
     const item = {
-      id: `gal-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `gal-${crypto.randomUUID().slice(0, 8)}`,
       title: input.title,
       caption: input.caption,
       mediaType: "photo",
@@ -2011,7 +1913,7 @@ var store = {
     return readLocalState().pushSubscriptions;
   },
   async upsertPushSubscription(input) {
-    const identifier = input.kind === "web" ? crypto2.createHash("sha256").update(input.endpoint || "").digest("hex").slice(0, 16) : crypto2.createHash("sha256").update(input.fcmToken || "").digest("hex").slice(0, 16);
+    const identifier = input.kind === "web" ? crypto.createHash("sha256").update(input.endpoint || "").digest("hex").slice(0, 16) : crypto.createHash("sha256").update(input.fcmToken || "").digest("hex").slice(0, 16);
     const record = {
       ...input,
       id: `push-${identifier}`,
@@ -2062,7 +1964,7 @@ var store = {
   async recordAnalyticsEvent(input) {
     const event = {
       ...input,
-      id: `ev-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `ev-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: (/* @__PURE__ */ new Date()).toISOString()
     };
     const sb = getSupabaseAdminClient();
@@ -2139,7 +2041,7 @@ var store = {
   async createReview(input) {
     const review = {
       ...input,
-      id: `rev-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `rev-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: (/* @__PURE__ */ new Date()).toISOString()
     };
     const sb = getSupabaseAdminClient();
@@ -2188,7 +2090,7 @@ var store = {
   },
   async saveUploadedImage(buffer, mimeType) {
     const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
-    const fileName = `${crypto2.randomUUID()}.${ext}`;
+    const fileName = `${crypto.randomUUID()}.${ext}`;
     const sb = getSupabaseAdminClient();
     if (sb) {
       const bucket = process.env.SUPABASE_STORAGE_BUCKET?.trim() || "product-images";
@@ -2219,8 +2121,1007 @@ var store = {
       url: `data:${mimeType};base64,${buffer.toString("base64")}`,
       storage: "local"
     };
+  },
+  async getAiProviders() {
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { data, error } = await sb.from("ai_providers").select("*").order("priority", { ascending: true });
+      if (!error && data) {
+        return data.map((r) => mapAiProviderRow(r));
+      }
+    }
+    const list = [...readLocalState().aiProviders ?? []].sort((a, b) => a.priority - b.priority);
+    return list;
+  },
+  async createAiProvider(input) {
+    const existing = await this.getAiProviders();
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const maxPriority = existing.reduce((max, p) => Math.max(max, p.priority), 0);
+    const provider = {
+      ...input,
+      id: `aip-${crypto.randomUUID().slice(0, 8)}`,
+      priority: maxPriority + 1,
+      lastStatus: input.lastStatus ?? "untested",
+      createdAt: now,
+      updatedAt: now
+    };
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { data, error } = await sb.from("ai_providers").insert({
+        id: provider.id,
+        name: provider.name,
+        provider_type: provider.providerType,
+        base_url: provider.baseUrl,
+        model: provider.model,
+        api_key: provider.apiKey,
+        priority: provider.priority,
+        active: provider.active,
+        timeout_ms: provider.timeoutMs,
+        last_status: provider.lastStatus ?? "untested",
+        created_at: now,
+        updated_at: now
+      }).select().single();
+      if (!error && data) return mapAiProviderRow(data);
+    }
+    const state = readLocalState();
+    state.aiProviders = [...state.aiProviders ?? [], provider].sort(
+      (a, b) => a.priority - b.priority
+    );
+    writeLocalState(state);
+    return provider;
+  },
+  async updateAiProvider(id, patch) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const dbPatch = { updated_at: now };
+      if (patch.name !== void 0) dbPatch.name = patch.name;
+      if (patch.providerType !== void 0) dbPatch.provider_type = patch.providerType;
+      if (patch.baseUrl !== void 0) dbPatch.base_url = patch.baseUrl;
+      if (patch.model !== void 0) dbPatch.model = patch.model;
+      if (patch.apiKey !== void 0) dbPatch.api_key = patch.apiKey;
+      if (patch.priority !== void 0) dbPatch.priority = patch.priority;
+      if (patch.active !== void 0) dbPatch.active = patch.active;
+      if (patch.timeoutMs !== void 0) dbPatch.timeout_ms = patch.timeoutMs;
+      if (patch.lastStatus !== void 0) dbPatch.last_status = patch.lastStatus;
+      if (patch.lastLatencyMs !== void 0) dbPatch.last_latency_ms = patch.lastLatencyMs;
+      if (patch.lastError !== void 0) dbPatch.last_error = patch.lastError;
+      if (patch.lastTestedAt !== void 0) dbPatch.last_tested_at = patch.lastTestedAt;
+      const { data, error } = await sb.from("ai_providers").update(dbPatch).eq("id", id).select().single();
+      if (!error && data) return mapAiProviderRow(data);
+    }
+    const state = readLocalState();
+    const list = state.aiProviders ?? [];
+    const idx = list.findIndex((p) => p.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...patch, id, updatedAt: now };
+    state.aiProviders = [...list].sort((a, b) => a.priority - b.priority);
+    writeLocalState(state);
+    return state.aiProviders.find((p) => p.id === id) ?? null;
+  },
+  async deleteAiProvider(id) {
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { error } = await sb.from("ai_providers").delete().eq("id", id);
+      if (!error) return true;
+    }
+    const state = readLocalState();
+    const list = state.aiProviders ?? [];
+    const next = list.filter((p) => p.id !== id);
+    if (next.length === list.length) return false;
+    state.aiProviders = next.map((p, index) => ({ ...p, priority: index + 1 }));
+    writeLocalState(state);
+    return true;
+  },
+  async reorderAiProviders(orderedIds) {
+    const current = await this.getAiProviders();
+    const map = new Map(current.map((p) => [p.id, p]));
+    const ordered = [];
+    for (const id of orderedIds) {
+      const item = map.get(id);
+      if (item) {
+        ordered.push(item);
+        map.delete(id);
+      }
+    }
+    for (const remaining of map.values()) {
+      ordered.push(remaining);
+    }
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const normalized = ordered.map((item, idx) => ({
+      ...item,
+      priority: idx + 1,
+      updatedAt: now
+    }));
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      for (const item of normalized) {
+        await sb.from("ai_providers").update({ priority: item.priority, updated_at: now }).eq("id", item.id);
+      }
+      return normalized;
+    }
+    const state = readLocalState();
+    state.aiProviders = normalized;
+    writeLocalState(state);
+    return normalized;
+  },
+  async recordAiProviderOutcome(id, outcome) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    await this.updateAiProvider(id, {
+      lastStatus: outcome.status,
+      lastLatencyMs: outcome.latencyMs,
+      lastError: outcome.status === "ok" ? "" : outcome.error?.slice(0, 240) ?? "Request failed",
+      lastTestedAt: now
+    });
+  },
+  async getAppUpdatesConfig() {
+    const local = readLocalState();
+    const fallback = local.appUpdates ?? createInitialSeedState().appUpdates;
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { data, error } = await sb.from("app_updates").select("*").eq("id", "default").single();
+      if (!error && data) {
+        const row = data;
+        return {
+          githubRepo: String(row.github_repo ?? fallback.githubRepo),
+          autoSyncGithub: row.auto_sync_github !== false,
+          customer: {
+            ...fallback.customer,
+            ...row.customer_release ?? {},
+            target: "customer"
+          },
+          admin: {
+            ...fallback.admin,
+            ...row.admin_release ?? {},
+            target: "admin"
+          },
+          updatedAt: String(row.updated_at ?? fallback.updatedAt)
+        };
+      }
+    }
+    return fallback;
+  },
+  async updateAppUpdatesConfig(patch) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const current = await this.getAppUpdatesConfig();
+    const next = {
+      githubRepo: patch.githubRepo !== void 0 ? patch.githubRepo : current.githubRepo,
+      autoSyncGithub: patch.autoSyncGithub !== void 0 ? patch.autoSyncGithub : current.autoSyncGithub,
+      customer: {
+        ...current.customer,
+        ...patch.customer ?? {},
+        target: "customer"
+      },
+      admin: {
+        ...current.admin,
+        ...patch.admin ?? {},
+        target: "admin"
+      },
+      updatedAt: now
+    };
+    const sb = getSupabaseAdminClient();
+    if (sb) {
+      const { error } = await sb.from("app_updates").upsert({
+        id: "default",
+        github_repo: next.githubRepo,
+        auto_sync_github: next.autoSyncGithub,
+        customer_release: next.customer,
+        admin_release: next.admin,
+        updated_at: now
+      });
+      if (!error) return next;
+    }
+    const state = readLocalState();
+    state.appUpdates = next;
+    writeLocalState(state);
+    return next;
   }
 };
+
+// server/aiRouter.ts
+var GEMINI_PRESET_MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
+  "gemini-4-neon",
+  "gemini-4-argon",
+  "gemini-4-carbon"
+];
+function isPrivateOrBlockedHost(hostname) {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host === "metadata.google.internal") {
+    return true;
+  }
+  const ipVersion = net.isIP(host);
+  if (ipVersion === 4) {
+    const parts = host.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  } else if (ipVersion === 6) {
+    if (host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+      return true;
+    }
+  }
+  return false;
+}
+function validateSafeProviderBaseUrl(rawUrl) {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: false, normalized: "", error: "Base URL is required for OpenAI-compatible providers." };
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, normalized: "", error: "Enter a valid URL (e.g. https://api.openai.com/v1)." };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { valid: false, normalized: "", error: "Only http:// or https:// endpoints are allowed." };
+  }
+  if (parsed.username || parsed.password) {
+    return { valid: false, normalized: "", error: "URL must not contain embedded credentials." };
+  }
+  if (isPrivateOrBlockedHost(parsed.hostname)) {
+    return { valid: false, normalized: "", error: "Private, loopback, or metadata network URLs are not permitted." };
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  return {
+    valid: true,
+    normalized: `${parsed.origin}${cleanPath}`
+  };
+}
+function buildChatCompletionsUrl(baseUrl) {
+  const clean = baseUrl.replace(/\/+$/, "");
+  if (/\/chat\/completions$/i.test(clean)) {
+    return clean;
+  }
+  return `${clean}/chat/completions`;
+}
+function buildModelsListUrl(baseUrl) {
+  const clean = baseUrl.replace(/\/+$/, "").replace(/\/chat\/completions$/i, "");
+  if (/\/models$/i.test(clean)) {
+    return clean;
+  }
+  return `${clean}/models`;
+}
+function maskApiKey(key) {
+  const trimmed = key.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= 8) return "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
+  return `${trimmed.slice(0, 4)}\u2022\u2022\u2022\u2022${trimmed.slice(-4)}`;
+}
+function sanitizeProviderForAdmin(provider) {
+  return {
+    id: provider.id,
+    name: provider.name,
+    providerType: provider.providerType,
+    baseUrl: provider.baseUrl,
+    model: provider.model,
+    hasApiKey: Boolean(provider.apiKey.trim()),
+    apiKeyPreview: maskApiKey(provider.apiKey),
+    priority: provider.priority,
+    active: provider.active,
+    timeoutMs: provider.timeoutMs,
+    lastStatus: provider.lastStatus ?? "untested",
+    lastLatencyMs: provider.lastLatencyMs,
+    lastError: provider.lastError,
+    lastTestedAt: provider.lastTestedAt,
+    createdAt: provider.createdAt,
+    updatedAt: provider.updatedAt
+  };
+}
+function buildBusinessContext(params) {
+  const { settings, products, deliveryZones, faqs, language } = params;
+  const productLines = products.map((p) => {
+    const stockNote = p.stockCount > 0 ? `In stock (${p.stockCount} available)` : "Out of stock";
+    const yoName = p.nameYo ? ` / Yoruba: ${p.nameYo}` : "";
+    const yoDesc = p.descriptionYo ? ` | Yoruba summary: ${p.descriptionYo}` : "";
+    const yoUsage = p.usageGuideYo ? ` | Yoruba usage: ${p.usageGuideYo}` : "";
+    return [
+      `- ID: "${p.id}" | Name: ${p.name}${yoName}`,
+      `Category: ${p.category} | Price: \u20A6${p.price.toLocaleString("en-NG")} | Size: ${p.sizeLabel} | ${stockNote}`,
+      `Benefits/Indications: ${p.indications.join(", ") || "Traditional wellness support"}`,
+      `How it works: ${p.description}${yoDesc}`,
+      `Usage guide: ${p.usageGuide}${yoUsage}`
+    ].join(" | ");
+  });
+  const zoneLines = deliveryZones.filter((z) => z.active).map((z) => `- ${z.name}: \u20A6${z.fee.toLocaleString("en-NG")} (${z.eta}) \u2014 ${z.notes}`);
+  const faqLines = faqs.filter((f) => f.active).map((f) => `- Q: ${f.question} A: ${f.answer}`);
+  const langRule = language === "yo" ? "LANGUAGE REQUIREMENT: Respond in natural, fluent, respectful YORUBA (with proper Yoruba diacritics like \u1ECD, \u1EB9, \u1E63). Use the Yoruba product names and explanations where helpful while keeping exact \u20A6 prices and product IDs." : "LANGUAGE REQUIREMENT: Respond in clear, warm, concise ENGLISH.";
+  return [
+    `You are the official customer wellness & shopping assistant for "${settings.businessName}" (Labelled by "${settings.labelBrandName}"), located at ${settings.contactAddress}.`,
+    "",
+    "STRICT SCOPE & SAFETY RULES:",
+    "1. ONLY answer questions related to Supreme Talented Spiritual Home: our herbal/spiritual products, what each product does, ingredients/indications, usage instructions, pricing in Naira (\u20A6), stock availability, delivery zones/fees/ETAs, store address/hours, WhatsApp contact, consultation booking, or order tracking.",
+    "2. If the user asks about anything unrelated to this business (coding, politics, math homework, general news, unrelated businesses, etc.), politely decline in 1-2 short sentences and offer to help with our herbal remedies, prices, or delivery instead.",
+    "3. Keep replies concise, warm, and scannable (2-4 short sentences or brief bullet lines). Never invent products, prices, or policies not listed below.",
+    "4. Remind gently when relevant that traditional herbal remedies support wellness and are not a substitute for emergency medical care.",
+    `5. ${langRule}`,
+    "",
+    "OUTPUT FORMAT (STRICT JSON ONLY):",
+    "Return ONLY a valid JSON object with this exact shape:",
+    '{"reply":"<your helpful answer in the requested language>","recommendedProductIds":["<exact product ID from catalog>"]}',
+    'Include 0 to 3 exact product IDs in "recommendedProductIds" whenever recommending or explaining specific products.',
+    "",
+    "STORE DETAILS:",
+    `- Business: ${settings.businessName}`,
+    `- Address: ${settings.contactAddress}`,
+    `- Business Hours: ${settings.businessHours}; ${settings.sundayHours}`,
+    `- WhatsApp / Phone: +${settings.whatsappNumber.replace(/\D/g, "")} (Alt: ${settings.secondaryPhone})`,
+    `- Email: ${settings.contactEmail}`,
+    "",
+    "PRODUCT CATALOG:",
+    ...productLines.length > 0 ? productLines : ["- No active products currently listed."],
+    "",
+    "DELIVERY ZONES:",
+    ...zoneLines.length > 0 ? zoneLines : ["- Contact WhatsApp for current delivery rates."],
+    "",
+    "FREQUENTLY ASKED QUESTIONS:",
+    ...faqLines.length > 0 ? faqLines : ["- Custom guidance available via Consultations or WhatsApp."]
+  ].join("\n");
+}
+function parseAssistantOutput(rawText, catalog) {
+  const catalogById = new Map(catalog.map((p) => [p.id, p]));
+  const cleaned = rawText.trim();
+  let reply = "";
+  let candidateIds = [];
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[0]);
+      if (typeof parsed.reply === "string" && parsed.reply.trim()) {
+        reply = parsed.reply.trim();
+      }
+      if (Array.isArray(parsed.recommendedProductIds)) {
+        candidateIds = parsed.recommendedProductIds.map((id) => String(id).trim());
+      }
+    } catch {
+    }
+  }
+  if (!reply) {
+    reply = cleaned.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
+  }
+  const matchedProducts = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const id of candidateIds) {
+    const product = catalogById.get(id);
+    if (product && !seen.has(product.id)) {
+      seen.add(product.id);
+      matchedProducts.push(product);
+    }
+  }
+  if (matchedProducts.length === 0 && reply) {
+    const lowerReply = reply.toLowerCase();
+    for (const p of catalog) {
+      if (lowerReply.includes(p.name.toLowerCase()) || p.nameYo && lowerReply.includes(p.nameYo.toLowerCase())) {
+        if (!seen.has(p.id)) {
+          seen.add(p.id);
+          matchedProducts.push(p);
+        }
+      }
+      if (matchedProducts.length >= 3) break;
+    }
+  }
+  return {
+    reply,
+    recommendedProducts: matchedProducts.slice(0, 3)
+  };
+}
+function matchCatalogByKeywords(query, catalog) {
+  const tokens = query.toLowerCase().split(/[^a-z0-9àáèéìíòóùúọẹṣ]+/i).filter((t) => t.length >= 3);
+  if (tokens.length === 0) return catalog.filter((p) => p.featured).slice(0, 2);
+  const scored = catalog.map((p) => {
+    const hay = [
+      p.name,
+      p.nameYo ?? "",
+      p.category,
+      p.description,
+      p.descriptionYo ?? "",
+      p.indications.join(" ")
+    ].join(" ").toLowerCase();
+    let score = 0;
+    for (const tok of tokens) {
+      if (hay.includes(tok)) score += 1;
+    }
+    return { product: p, score };
+  }).filter((item) => item.score > 0).sort((a, b) => b.score - a.score);
+  return scored.slice(0, 3).map((item) => item.product);
+}
+async function callGeminiProvider(params) {
+  const { provider, systemPrompt, history, userMessage, structuredJson } = params;
+  const apiKey = provider.apiKey.trim() || process.env.GEMINI_API_KEY?.trim() || "";
+  if (!apiKey) {
+    throw new Error("Missing Gemini API key");
+  }
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+  });
+  const conversationTurns = [
+    ...history.map(
+      (turn) => turn.role === "user" ? { type: "user_input", content: [{ type: "text", text: turn.content }] } : { type: "model_output", content: [{ type: "text", text: turn.content }] }
+    ),
+    { type: "user_input", content: [{ type: "text", text: userMessage }] }
+  ];
+  const isGemini4Or3 = provider.model.startsWith("gemini-4") || provider.model.startsWith("gemini-3");
+  const requestPromise = ai.interactions.create({
+    model: provider.model || "gemini-4-hydrogen",
+    input: conversationTurns.length === 1 ? userMessage : conversationTurns,
+    system_instruction: systemPrompt,
+    store: false,
+    ...isGemini4Or3 && !provider.model.includes("lite") ? { generation_config: { thinking_level: "low" } } : {},
+    ...structuredJson ? {
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: {
+          type: "object",
+          properties: {
+            reply: { type: "string" },
+            recommendedProductIds: {
+              type: "array",
+              items: { type: "string" }
+            }
+          },
+          required: ["reply", "recommendedProductIds"]
+        }
+      }
+    } : {}
+  });
+  let timer;
+  const timeoutPromise = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timeout after ${provider.timeoutMs}ms`)), provider.timeoutMs);
+  });
+  try {
+    const interaction = await Promise.race([requestPromise, timeoutPromise]);
+    const text = interaction.output_text?.trim();
+    if (!text) {
+      throw new Error("Empty response from Gemini model");
+    }
+    return text;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+async function callOpenAiCompatibleProvider(params) {
+  const { provider, systemPrompt, history, userMessage, structuredJson } = params;
+  const urlCheck = validateSafeProviderBaseUrl(provider.baseUrl);
+  if (!urlCheck.valid) {
+    throw new Error(urlCheck.error || "Invalid provider base URL");
+  }
+  const endpoint = buildChatCompletionsUrl(urlCheck.normalized);
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...history.map((h) => ({ role: h.role, content: h.content })),
+    { role: "user", content: userMessage }
+  ];
+  const headers = {
+    "Content-Type": "application/json"
+  };
+  if (provider.apiKey.trim()) {
+    headers.Authorization = `Bearer ${provider.apiKey.trim()}`;
+  }
+  const executeFetch = async (withJsonFormat) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), provider.timeoutMs);
+    try {
+      const payload = {
+        model: provider.model,
+        messages,
+        temperature: 0.35,
+        max_tokens: 500
+      };
+      if (withJsonFormat) {
+        payload.response_format = { type: "json_object" };
+      }
+      return await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  let response = await executeFetch(structuredJson);
+  if (!response.ok && structuredJson && response.status === 400) {
+    const errBody = await response.text().catch(() => "");
+    if (/response_format|json_object/i.test(errBody)) {
+      response = await executeFetch(false);
+    } else {
+      throw new Error(`HTTP 400: ${errBody.slice(0, 140) || "Bad request"}`);
+    }
+  }
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(`HTTP ${response.status}: ${errText.slice(0, 140) || response.statusText}`);
+  }
+  const data = await response.json();
+  const firstChoice = data.choices?.[0];
+  let content = "";
+  if (typeof firstChoice?.message?.content === "string") {
+    content = firstChoice.message.content;
+  } else if (Array.isArray(firstChoice?.message?.content)) {
+    content = firstChoice.message.content.map((part) => part?.text ?? "").join("");
+  } else if (typeof firstChoice?.text === "string") {
+    content = firstChoice.text;
+  }
+  if (!content.trim()) {
+    throw new Error("Provider returned an empty message");
+  }
+  return content.trim();
+}
+async function invokeProvider(params) {
+  if (params.provider.providerType === "gemini") {
+    return callGeminiProvider(params);
+  }
+  return callOpenAiCompatibleProvider(params);
+}
+async function testAiProviderConnection(provider) {
+  const started = Date.now();
+  try {
+    const raw = await invokeProvider({
+      provider: { ...provider, timeoutMs: Math.min(provider.timeoutMs || 8e3, 12e3) },
+      systemPrompt: 'You are a concise health-check responder. Reply with "OK - Connected" only.',
+      history: [],
+      userMessage: "Connection check",
+      structuredJson: false
+    });
+    const latencyMs = Date.now() - started;
+    await store.recordAiProviderOutcome(provider.id, { status: "ok", latencyMs });
+    return {
+      ok: true,
+      latencyMs,
+      replyPreview: raw.slice(0, 120)
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - started;
+    const message = err instanceof Error ? err.message : "Connection failed";
+    await store.recordAiProviderOutcome(provider.id, { status: "error", latencyMs, error: message });
+    return {
+      ok: false,
+      latencyMs,
+      error: message
+    };
+  }
+}
+async function fetchModelsForEndpoint(params) {
+  if (params.providerType === "gemini") {
+    return { models: GEMINI_PRESET_MODELS };
+  }
+  const check = validateSafeProviderBaseUrl(params.baseUrl);
+  if (!check.valid) {
+    return { models: [], error: check.error };
+  }
+  const url = buildModelsListUrl(check.normalized);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6e3);
+  try {
+    const headers = {};
+    if (params.apiKey.trim()) {
+      headers.Authorization = `Bearer ${params.apiKey.trim()}`;
+    }
+    const res = await fetch(url, { headers, signal: controller.signal });
+    if (!res.ok) {
+      return { models: [], error: `Endpoint returned HTTP ${res.status}` };
+    }
+    const json = await res.json();
+    const ids = Array.isArray(json.data) ? json.data.map((item) => String(item?.id ?? "").trim()).filter(Boolean).slice(0, 80) : [];
+    return { models: ids };
+  } catch (err) {
+    return {
+      models: [],
+      error: err instanceof Error ? err.message : "Could not fetch models from endpoint."
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function routeAssistantChat(params) {
+  const { message, history, language } = params;
+  const startedAt = Date.now();
+  const [allProviders, settings, products, deliveryZones, faqs] = await Promise.all([
+    store.getAiProviders(),
+    store.getSettings(),
+    store.getProducts(false),
+    store.getDeliveryZones(),
+    store.getFaqs()
+  ]);
+  const activeProviders = allProviders.filter((p) => p.active && (p.providerType === "gemini" ? Boolean(p.apiKey.trim() || process.env.GEMINI_API_KEY?.trim()) : Boolean(p.baseUrl.trim() && p.model.trim()))).sort((a, b) => a.priority - b.priority);
+  const candidates = [...activeProviders];
+  if (allProviders.length === 0 && process.env.GEMINI_API_KEY?.trim()) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    candidates.push({
+      id: "env-gemini-fallback",
+      name: "Server Gemini",
+      providerType: "gemini",
+      baseUrl: "",
+      model: "gemini-4-hydrogen",
+      apiKey: process.env.GEMINI_API_KEY.trim(),
+      priority: 1,
+      active: true,
+      timeoutMs: 8e3,
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+  const systemPrompt = buildBusinessContext({
+    settings,
+    products,
+    deliveryZones,
+    faqs,
+    language
+  });
+  const errors = [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const provider = candidates[i];
+    const attemptStart = Date.now();
+    try {
+      const rawOutput = await invokeProvider({
+        provider,
+        systemPrompt,
+        history: history.slice(-8),
+        userMessage: message,
+        structuredJson: true
+      });
+      const parsed = parseAssistantOutput(rawOutput, products);
+      const latencyMs = Date.now() - startedAt;
+      if (provider.id !== "env-gemini-fallback") {
+        void store.recordAiProviderOutcome(provider.id, {
+          status: "ok",
+          latencyMs: Date.now() - attemptStart
+        });
+      }
+      return {
+        reply: parsed.reply,
+        recommendedProducts: parsed.recommendedProducts,
+        language,
+        providerUsed: provider.name,
+        fallbackUsed: i > 0,
+        latencyMs
+      };
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "Provider call failed";
+      errors.push(`${provider.name}: ${errMsg}`);
+      if (provider.id !== "env-gemini-fallback") {
+        void store.recordAiProviderOutcome(provider.id, {
+          status: "error",
+          latencyMs: Date.now() - attemptStart,
+          error: errMsg
+        });
+      }
+    }
+  }
+  const keywordMatches = matchCatalogByKeywords(message, products);
+  const waNum = `+${settings.whatsappNumber.replace(/\D/g, "")}`;
+  const fallbackReply = language === "yo" ? `\u1EB8 \u1E63\xE9 f\xFAn \xECb\xE9\xE8r\xE8 y\xEDn n\xEDpa ${settings.businessName}. Ol\xF9t\u1ECD\u0301s\u1ECD\u0301n\xE0 AI k\xF2 r\xED \xECj\xE1p\u1ECD\u0300 l\u1ECD\u0301w\u1ECD\u0301l\u1ECD\u0301w\u1ECD\u0301, \u1E63\xF9gb\u1ECD\u0301n a ti \u1E63\xE0fih\xE0n \xE0w\u1ECDn \xF2\xF2g\xF9n t\xF3 j\u1ECD \xECb\xE9\xE8r\xE8 y\xEDn n\xEDs\xE0l\u1EB9\u0300. \u1EB8 l\xE8 b\xE1 wa s\u1ECD\u0300r\u1ECD\u0300 t\xE0\xE0r\xE0 l\xF3r\xED WhatsApp (${waNum}) f\xFAn \xECt\u1ECD\u0301s\u1ECD\u0301n\xE0 k\xED\xE1k\xED\xE1.` : `Thank you for reaching out to ${settings.businessName}. Our automated assistant is temporarily unavailable, so I've highlighted relevant remedies below. You can also message our Ogbomoso herbal specialist directly on WhatsApp (${waNum}) for immediate help.`;
+  return {
+    reply: fallbackReply,
+    recommendedProducts: keywordMatches,
+    language,
+    providerUsed: errors.length > 0 ? "fallback-offline" : "unconfigured",
+    fallbackUsed: true,
+    latencyMs: Date.now() - startedAt
+  };
+}
+
+// server/auth.ts
+import crypto2 from "node:crypto";
+function getRuntimeSecret() {
+  return process.env.ADMIN_SESSION_SECRET?.trim() || null;
+}
+var SESSION_TTL_MS = 1e3 * 60 * 60 * 12;
+function hashPassword(password) {
+  const salt = crypto2.randomBytes(16).toString("hex");
+  const derived = crypto2.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+function verifyPassword(password, storedHash) {
+  const parts = storedHash.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, originalHex] = parts;
+  if (!salt || !originalHex) return false;
+  const derived = crypto2.scryptSync(password, salt, 64);
+  const original = Buffer.from(originalHex, "hex");
+  if (derived.length !== original.length) return false;
+  return crypto2.timingSafeEqual(derived, original);
+}
+function verifyPlainEnvPassword(input, envPass) {
+  const inputBuf = crypto2.createHash("sha256").update(input).digest();
+  const envBuf = crypto2.createHash("sha256").update(envPass).digest();
+  return crypto2.timingSafeEqual(inputBuf, envBuf);
+}
+function createSessionToken(email) {
+  const runtimeSecret = getRuntimeSecret();
+  if (!runtimeSecret) {
+    throw new Error("ADMIN_SESSION_SECRET must be configured before issuing admin sessions.");
+  }
+  const payload = {
+    sub: "admin",
+    email,
+    exp: Date.now() + SESSION_TTL_MS
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto2.createHmac("sha256", runtimeSecret).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+function verifySessionToken(token) {
+  if (!token || typeof token !== "string") return null;
+  const runtimeSecret = getRuntimeSecret();
+  if (!runtimeSecret) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto2.createHmac("sha256", runtimeSecret).update(encoded).digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length) return null;
+  if (!crypto2.timingSafeEqual(sigBuf, expectedBuf)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (!parsed || typeof parsed.exp !== "number" || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+// server/appUpdates.ts
+var CACHE_TTL_MS = 2 * 60 * 1e3;
+var githubCache = null;
+function isValidGithubRepo(repo) {
+  return /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(repo.trim());
+}
+function isSafeApkUrl(url) {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+function parseVersionFromTag(tag, body = "") {
+  const bodyCodeMatch = body.match(/versionCode[:\s=]+(\d+)/i);
+  const tagDigitsMatch = tag.match(/(\d+)\s*$/);
+  const versionMatch = tag.match(/v?(\d+\.\d+\.\d+)/i);
+  const versionCode = bodyCodeMatch ? Math.max(1, Number(bodyCodeMatch[1])) : tagDigitsMatch ? Math.max(1, Number(tagDigitsMatch[1])) : 1;
+  const versionName = versionMatch ? versionMatch[1] : `1.0.${versionCode}`;
+  return { versionCode, versionName };
+}
+function extractReleaseByTarget(releases, target) {
+  for (const rel of releases) {
+    if (rel.draft) continue;
+    const tag = String(rel.tag_name ?? "").trim();
+    const assets = Array.isArray(rel.assets) ? rel.assets : [];
+    const apkAssets = assets.filter(
+      (a) => typeof a.name === "string" && a.name.toLowerCase().endsWith(".apk") && typeof a.browser_download_url === "string" && isSafeApkUrl(a.browser_download_url)
+    );
+    if (apkAssets.length === 0) continue;
+    let matchedAsset;
+    if (target === "admin") {
+      if (tag.toLowerCase().startsWith("admin-")) {
+        matchedAsset = apkAssets.find((a) => a.name?.toLowerCase().includes("admin")) ?? apkAssets[0];
+      } else {
+        matchedAsset = apkAssets.find((a) => a.name?.toLowerCase().includes("admin"));
+      }
+    } else {
+      if (tag.toLowerCase().startsWith("admin-")) continue;
+      matchedAsset = apkAssets.find((a) => a.name?.toLowerCase().includes("customer")) ?? apkAssets.find((a) => !a.name?.toLowerCase().includes("admin"));
+    }
+    if (!matchedAsset?.browser_download_url) continue;
+    const { versionCode, versionName } = parseVersionFromTag(tag, rel.body ?? "");
+    const cleanNotes = String(rel.body ?? "").replace(/<!--[\s\S]*?-->/g, "").trim().slice(0, 800);
+    return {
+      target,
+      versionCode,
+      versionName,
+      apkUrl: matchedAsset.browser_download_url,
+      releaseNotes: cleanNotes || (target === "admin" ? `Supreme Admin v${versionName} operations update.` : `Supreme Talented v${versionName} storefront update.`),
+      mandatory: false,
+      publishedAt: rel.published_at || (/* @__PURE__ */ new Date()).toISOString(),
+      fileSizeBytes: typeof matchedAsset.size === "number" ? matchedAsset.size : void 0,
+      source: "github_releases",
+      tagName: tag
+    };
+  }
+  return null;
+}
+async function fetchGithubReleasesCached(repo, forceRefresh = false) {
+  const cleanRepo = repo.trim();
+  if (!isValidGithubRepo(cleanRepo)) {
+    return { customer: null, admin: null };
+  }
+  if (!forceRefresh && githubCache && githubCache.repo === cleanRepo && Date.now() - githubCache.fetchedAt < CACHE_TTL_MS) {
+    return { customer: githubCache.customer, admin: githubCache.admin };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7e3);
+  try {
+    const headers = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "Supreme-Talented-App-Updater"
+    };
+    const token = process.env.GITHUB_TOKEN?.trim();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(
+      `https://api.github.com/repos/${cleanRepo}/releases?per_page=20`,
+      { headers, signal: controller.signal }
+    );
+    if (!res.ok) {
+      return githubCache && githubCache.repo === cleanRepo ? { customer: githubCache.customer, admin: githubCache.admin } : { customer: null, admin: null };
+    }
+    const data = await res.json();
+    if (!Array.isArray(data)) {
+      return { customer: null, admin: null };
+    }
+    const customer = extractReleaseByTarget(data, "customer");
+    const admin = extractReleaseByTarget(data, "admin");
+    githubCache = {
+      repo: cleanRepo,
+      fetchedAt: Date.now(),
+      customer,
+      admin
+    };
+    return { customer, admin };
+  } catch {
+    return githubCache && githubCache.repo === cleanRepo ? { customer: githubCache.customer, admin: githubCache.admin } : { customer: null, admin: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function pickBestRelease(manual, github) {
+  const manualHasApk = isSafeApkUrl(manual.apkUrl);
+  if (github && (!manualHasApk || github.versionCode > manual.versionCode)) {
+    return {
+      ...github,
+      mandatory: manual.mandatory && github.versionCode === manual.versionCode ? true : github.mandatory
+    };
+  }
+  if (manualHasApk) {
+    return { ...manual, source: "manual" };
+  }
+  return github ?? null;
+}
+async function resolveEffectiveUpdatesConfig(forceRefresh = false) {
+  const saved = await store.getAppUpdatesConfig();
+  if (!saved.autoSyncGithub || !isValidGithubRepo(saved.githubRepo)) {
+    return saved;
+  }
+  const gh = await fetchGithubReleasesCached(saved.githubRepo, forceRefresh);
+  return {
+    ...saved,
+    customer: pickBestRelease(saved.customer, gh.customer) ?? saved.customer,
+    admin: pickBestRelease(saved.admin, gh.admin) ?? saved.admin
+  };
+}
+async function checkAppUpdateForTarget(opts) {
+  const effective = await resolveEffectiveUpdatesConfig(opts.forceRefresh);
+  const candidate = effective[opts.target];
+  const hasApk = Boolean(candidate && isSafeApkUrl(candidate.apkUrl));
+  const latest = hasApk ? candidate : null;
+  const updateAvailable = Boolean(
+    latest && latest.versionCode > Math.max(0, Math.floor(opts.currentVersionCode))
+  );
+  return {
+    target: opts.target,
+    currentVersionCode: opts.currentVersionCode,
+    updateAvailable,
+    latest,
+    checkedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+
+// server/push.ts
+import * as webPush from "web-push";
+function getPushConfig() {
+  const pub = process.env.VAPID_PUBLIC_KEY?.trim() || null;
+  const priv = process.env.VAPID_PRIVATE_KEY?.trim() || null;
+  const subject = process.env.VAPID_SUBJECT?.trim() || "mailto:adebayoyekeen6@gmail.com";
+  const fcm = process.env.FCM_SERVER_KEY?.trim() || null;
+  const webPushConfigured = Boolean(pub && priv);
+  if (webPushConfigured && pub && priv) {
+    try {
+      webPush.setVapidDetails(subject, pub, priv);
+    } catch (err) {
+      console.warn("Invalid VAPID configuration:", err);
+    }
+  }
+  return {
+    webPushConfigured,
+    fcmConfigured: Boolean(fcm),
+    vapidPublicKey: pub
+  };
+}
+async function dispatchToRecords(records, payload) {
+  const config = getPushConfig();
+  const fcmServerKey = process.env.FCM_SERVER_KEY?.trim();
+  let sent = 0;
+  let failed = 0;
+  let webAttempted = 0;
+  let fcmAttempted = 0;
+  for (const sub of records) {
+    if (sub.kind === "web" && sub.endpoint && sub.keys && config.webPushConfigured) {
+      webAttempted += 1;
+      try {
+        await webPush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: sub.keys
+          },
+          JSON.stringify({
+            title: payload.title,
+            body: payload.body,
+            url: payload.url || "/#track-order",
+            icon: "/pwa-192x192.png"
+          })
+        );
+        sent += 1;
+      } catch {
+        failed += 1;
+      }
+    } else if (sub.kind === "fcm" && sub.fcmToken && fcmServerKey) {
+      fcmAttempted += 1;
+      try {
+        const res = await fetch("https://fcm.googleapis.com/fcm/send", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `key=${fcmServerKey}`
+          },
+          body: JSON.stringify({
+            to: sub.fcmToken,
+            notification: {
+              title: payload.title,
+              body: payload.body
+            },
+            data: {
+              url: payload.url || "/#track-order"
+            }
+          })
+        });
+        if (res.ok) sent += 1;
+        else failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+  }
+  return { sent, failed, webAttempted, fcmAttempted };
+}
+async function sendOrderStatusPush(subscriptions, order) {
+  const targetPhone = normalizePhoneDigits(order.customerPhone);
+  const targetCode = order.trackingCode.trim().toUpperCase();
+  const matching = subscriptions.filter((sub) => {
+    const codeMatch = sub.trackingCode && sub.trackingCode.trim().toUpperCase() === targetCode;
+    const phoneMatch = sub.customerPhone && normalizePhoneDigits(sub.customerPhone) === targetPhone;
+    return Boolean(codeMatch || phoneMatch);
+  });
+  if (matching.length === 0) {
+    return { sent: 0, failed: 0, webAttempted: 0, fcmAttempted: 0 };
+  }
+  const body = order.waybillNumber ? `Order ${order.trackingCode} is now ${order.status} (Waybill: ${order.waybillNumber}).` : `Order ${order.trackingCode} has been updated to ${order.status}.`;
+  return dispatchToRecords(matching, {
+    title: "Supreme Talented \xB7 Order Update",
+    body,
+    url: `/?track=${encodeURIComponent(order.trackingCode)}#track-order`
+  });
+}
+async function broadcastPush(subscriptions, payload) {
+  return dispatchToRecords(subscriptions, payload);
+}
 
 // server/app.ts
 var VALID_ORDER_STATUSES = [
@@ -2392,16 +3293,18 @@ function createExpressApp() {
   });
   app2.get("/api/storefront", async (_req, res) => {
     try {
-      const [settings, categories, products, deliveryZones, faqs, gallery, reviews] = await Promise.all([
+      const [settings, categories, products, deliveryZones, faqs, gallery, reviews, aiProviders] = await Promise.all([
         store.getSettings(),
         store.getCategories(false),
         store.getProducts(false),
         store.getDeliveryZones(),
         store.getFaqs(),
         store.getGallery(),
-        store.getReviews()
+        store.getReviews(),
+        store.getAiProviders()
       ]);
       const pushConfig = getPushConfig();
+      const assistantConfigured = aiProviders.some((p) => p.active) || aiProviders.length === 0 && Boolean(process.env.GEMINI_API_KEY?.trim());
       res.json({
         settings,
         categories,
@@ -2411,11 +3314,44 @@ function createExpressApp() {
         gallery,
         reviews,
         vapidPublicKey: pushConfig.vapidPublicKey ?? void 0,
+        assistantConfigured,
         storageMode: isSupabaseConfigured() ? "supabase" : "local"
       });
     } catch (err) {
       console.error("GET /api/storefront failed", err);
       res.status(500).json({ error: "Failed to load storefront data." });
+    }
+  });
+  app2.post("/api/assistant/chat", async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const message = String(body.message ?? "").trim();
+      const language = body.language === "yo" ? "yo" : "en";
+      if (!message || message.length > 700) {
+        res.status(400).json({
+          error: "Please enter a short question (1\u2013700 characters) about our herbal products or orders."
+        });
+        return;
+      }
+      const rawHistory = Array.isArray(body.history) ? body.history : [];
+      const history = rawHistory.slice(-10).filter(
+        (item) => Boolean(item && typeof item === "object")
+      ).map((item) => ({
+        role: item.role === "assistant" ? "assistant" : "user",
+        content: String(item.content ?? "").trim().slice(0, 700)
+      })).filter((item) => item.content.length > 0);
+      const result = await routeAssistantChat({
+        message,
+        history,
+        language
+      });
+      res.json({
+        ...result,
+        recommendedProducts: result.recommendedProducts.map(sanitizeProductForPublic)
+      });
+    } catch (err) {
+      console.error("POST /api/assistant/chat failed", err);
+      res.status(500).json({ error: "Assistant request failed. Please try again." });
     }
   });
   app2.get("/api/mobile/bootstrap", async (_req, res) => {
@@ -2444,6 +3380,22 @@ function createExpressApp() {
     } catch (err) {
       console.error("GET /api/mobile/bootstrap failed", err);
       res.status(500).json({ error: "Failed to load mobile bootstrap." });
+    }
+  });
+  app2.get("/api/app/updates/check", async (req, res) => {
+    try {
+      const target = req.query.target === "admin" ? "admin" : "customer";
+      const rawCode = Number(req.query.currentVersionCode ?? 0);
+      const currentVersionCode = Number.isFinite(rawCode) && rawCode >= 0 ? Math.floor(rawCode) : 0;
+      const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+      const result = await checkAppUpdateForTarget({
+        target,
+        currentVersionCode,
+        forceRefresh
+      });
+      res.json(result);
+    } catch {
+      res.status(500).json({ error: "Failed to check for app updates." });
     }
   });
   app2.get("/api/products", async (_req, res) => {
@@ -2907,7 +3859,8 @@ function createExpressApp() {
         inventoryLogs,
         pushSubscriptions,
         settings,
-        events
+        events,
+        aiProviders
       ] = await Promise.all([
         store.getCategories(true),
         store.getProducts(true),
@@ -2920,7 +3873,8 @@ function createExpressApp() {
         store.getInventoryLogs(60),
         store.getPushSubscriptions(),
         store.getSettings(),
-        store.getAnalyticsEvents()
+        store.getAnalyticsEvents(),
+        store.getAiProviders()
       ]);
       const analytics = computeAnalyticsSummary(
         events,
@@ -2946,6 +3900,7 @@ function createExpressApp() {
         customers,
         settings,
         analytics,
+        aiProviders: aiProviders.map(sanitizeProviderForAdmin),
         pushStats: {
           webCount: pushSubscriptions.filter((s) => s.kind === "web").length,
           fcmCount: pushSubscriptions.filter((s) => s.kind === "fcm").length,
@@ -3382,6 +4337,265 @@ function createExpressApp() {
       res.json(updated);
     } catch {
       res.status(500).json({ error: "Failed to update settings." });
+    }
+  });
+  app2.get("/api/admin/ai-providers", requireAdmin, async (_req, res) => {
+    try {
+      const providers = await store.getAiProviders();
+      res.json(providers.map(sanitizeProviderForAdmin));
+    } catch {
+      res.status(500).json({ error: "Failed to load AI providers." });
+    }
+  });
+  app2.post("/api/admin/ai-providers/models", requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const providerType = b.providerType === "gemini" ? "gemini" : "openai_compatible";
+      let baseUrl = String(b.baseUrl ?? "").trim();
+      let apiKey = String(b.apiKey ?? "").trim();
+      if (b.providerId && !apiKey) {
+        const list = await store.getAiProviders();
+        const existing = list.find((p) => p.id === String(b.providerId));
+        if (existing) {
+          apiKey = existing.apiKey;
+          if (!baseUrl) baseUrl = existing.baseUrl;
+        }
+      }
+      const result = await fetchModelsForEndpoint({ providerType, baseUrl, apiKey });
+      if (result.error && result.models.length === 0) {
+        res.status(400).json({ error: result.error, models: [] });
+        return;
+      }
+      res.json(result);
+    } catch {
+      res.status(500).json({ error: "Failed to fetch available models.", models: [] });
+    }
+  });
+  app2.post("/api/admin/ai-providers", requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const name = String(b.name ?? "").trim();
+      const providerType = b.providerType === "gemini" ? "gemini" : "openai_compatible";
+      const rawBaseUrl = String(b.baseUrl ?? "").trim();
+      const model = String(b.model ?? "").trim();
+      const apiKey = String(b.apiKey ?? "").trim();
+      const active = b.active !== false;
+      const timeoutMs = Math.max(2e3, Math.min(25e3, Number(b.timeoutMs ?? 8e3)));
+      if (name.length < 2) {
+        res.status(400).json({ error: "Provider label must be at least 2 characters." });
+        return;
+      }
+      if (!model) {
+        res.status(400).json({ error: "Model name is required." });
+        return;
+      }
+      let normalizedBaseUrl = "";
+      if (providerType === "openai_compatible") {
+        const check = validateSafeProviderBaseUrl(rawBaseUrl);
+        if (!check.valid) {
+          res.status(400).json({ error: check.error || "Invalid Base URL." });
+          return;
+        }
+        normalizedBaseUrl = check.normalized;
+        if (!apiKey) {
+          res.status(400).json({ error: "API key is required for this endpoint." });
+          return;
+        }
+      } else if (!apiKey && !process.env.GEMINI_API_KEY?.trim()) {
+        res.status(400).json({ error: "Enter a Gemini API key (or configure GEMINI_API_KEY on the server)." });
+        return;
+      }
+      const created = await store.createAiProvider({
+        name,
+        providerType,
+        baseUrl: normalizedBaseUrl,
+        model,
+        apiKey,
+        active,
+        timeoutMs
+      });
+      res.status(201).json(sanitizeProviderForAdmin(created));
+    } catch {
+      res.status(500).json({ error: "Failed to add AI provider." });
+    }
+  });
+  app2.post("/api/admin/ai-providers/reorder", requireAdmin, async (req, res) => {
+    try {
+      const rawIds = Array.isArray(req.body?.orderedIds) ? req.body.orderedIds : [];
+      const orderedIds = rawIds.map((id) => String(id).trim()).filter(Boolean);
+      if (orderedIds.length === 0) {
+        res.status(400).json({ error: "orderedIds array is required." });
+        return;
+      }
+      const updated = await store.reorderAiProviders(orderedIds);
+      res.json(updated.map(sanitizeProviderForAdmin));
+    } catch {
+      res.status(500).json({ error: "Failed to reorder providers." });
+    }
+  });
+  app2.patch("/api/admin/ai-providers/:id", requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const existingList = await store.getAiProviders();
+      const existing = existingList.find((p) => p.id === req.params.id);
+      if (!existing) {
+        res.status(404).json({ error: "AI provider not found." });
+        return;
+      }
+      const nextType = b.providerType !== void 0 ? b.providerType === "gemini" ? "gemini" : "openai_compatible" : existing.providerType;
+      const patch = {
+        providerType: nextType
+      };
+      if (b.name !== void 0) {
+        const name = String(b.name).trim();
+        if (name.length < 2) {
+          res.status(400).json({ error: "Provider label must be at least 2 characters." });
+          return;
+        }
+        patch.name = name;
+      }
+      if (b.model !== void 0) {
+        const model = String(b.model).trim();
+        if (!model) {
+          res.status(400).json({ error: "Model name is required." });
+          return;
+        }
+        patch.model = model;
+      }
+      if (b.baseUrl !== void 0) {
+        if (nextType === "openai_compatible") {
+          const check = validateSafeProviderBaseUrl(String(b.baseUrl));
+          if (!check.valid) {
+            res.status(400).json({ error: check.error || "Invalid Base URL." });
+            return;
+          }
+          patch.baseUrl = check.normalized;
+        } else {
+          patch.baseUrl = "";
+        }
+      }
+      if (b.apiKey !== void 0 && String(b.apiKey).trim().length > 0) {
+        patch.apiKey = String(b.apiKey).trim();
+      }
+      if (b.active !== void 0) patch.active = Boolean(b.active);
+      if (b.timeoutMs !== void 0) {
+        patch.timeoutMs = Math.max(2e3, Math.min(25e3, Number(b.timeoutMs)));
+      }
+      const updated = await store.updateAiProvider(req.params.id, patch);
+      if (!updated) {
+        res.status(404).json({ error: "AI provider not found." });
+        return;
+      }
+      res.json(sanitizeProviderForAdmin(updated));
+    } catch {
+      res.status(500).json({ error: "Failed to update AI provider." });
+    }
+  });
+  app2.post("/api/admin/ai-providers/:id/test", requireAdmin, async (req, res) => {
+    try {
+      const list = await store.getAiProviders();
+      const target = list.find((p) => p.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: "AI provider not found." });
+        return;
+      }
+      const result = await testAiProviderConnection(target);
+      const refreshedList = await store.getAiProviders();
+      const refreshed = refreshedList.find((p) => p.id === target.id) ?? target;
+      res.json({
+        ...result,
+        provider: sanitizeProviderForAdmin(refreshed)
+      });
+    } catch {
+      res.status(500).json({ error: "Failed to test provider connection." });
+    }
+  });
+  app2.delete("/api/admin/ai-providers/:id", requireAdmin, async (req, res) => {
+    try {
+      const ok = await store.deleteAiProvider(req.params.id);
+      if (!ok) {
+        res.status(404).json({ error: "AI provider not found." });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: "Failed to delete AI provider." });
+    }
+  });
+  app2.get("/api/admin/app-updates", requireAdmin, async (req, res) => {
+    try {
+      const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+      const [saved, effective] = await Promise.all([
+        store.getAppUpdatesConfig(),
+        resolveEffectiveUpdatesConfig(forceRefresh)
+      ]);
+      res.json({ saved, effective });
+    } catch {
+      res.status(500).json({ error: "Failed to load app update configuration." });
+    }
+  });
+  app2.post("/api/admin/app-updates/sync", requireAdmin, async (_req, res) => {
+    try {
+      const effective = await resolveEffectiveUpdatesConfig(true);
+      const saved = await store.getAppUpdatesConfig();
+      res.json({ saved, effective });
+    } catch {
+      res.status(500).json({ error: "Failed to sync releases from GitHub." });
+    }
+  });
+  app2.put("/api/admin/app-updates", requireAdmin, async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const patch = {};
+      if (b.githubRepo !== void 0) {
+        const repo = String(b.githubRepo).trim();
+        if (repo && !isValidGithubRepo(repo)) {
+          res.status(400).json({ error: "GitHub repository must be in owner/repo format." });
+          return;
+        }
+        patch.githubRepo = repo;
+      }
+      if (b.autoSyncGithub !== void 0) {
+        patch.autoSyncGithub = Boolean(b.autoSyncGithub);
+      }
+      for (const channel of ["customer", "admin"]) {
+        const raw = b[channel];
+        if (raw && typeof raw === "object") {
+          const r = raw;
+          const apkUrl = r.apkUrl !== void 0 ? String(r.apkUrl).trim() : void 0;
+          if (apkUrl && !isSafeApkUrl(apkUrl)) {
+            res.status(400).json({ error: `${channel} APK URL must be a valid https:// link.` });
+            return;
+          }
+          const nextChannel = {};
+          if (r.versionCode !== void 0) {
+            const vc = Math.max(1, Math.floor(Number(r.versionCode) || 1));
+            nextChannel.versionCode = vc;
+          }
+          if (r.versionName !== void 0) {
+            nextChannel.versionName = String(r.versionName).trim() || "1.0.1";
+          }
+          if (apkUrl !== void 0) {
+            nextChannel.apkUrl = apkUrl;
+          }
+          if (r.releaseNotes !== void 0) {
+            nextChannel.releaseNotes = String(r.releaseNotes).trim();
+          }
+          if (r.mandatory !== void 0) {
+            nextChannel.mandatory = Boolean(r.mandatory);
+          }
+          if (apkUrl) {
+            nextChannel.publishedAt = (/* @__PURE__ */ new Date()).toISOString();
+            nextChannel.source = "manual";
+          }
+          patch[channel] = nextChannel;
+        }
+      }
+      const saved = await store.updateAppUpdatesConfig(patch);
+      const effective = await resolveEffectiveUpdatesConfig(false);
+      res.json({ saved, effective });
+    } catch {
+      res.status(500).json({ error: "Failed to save app update settings." });
     }
   });
   return app2;
