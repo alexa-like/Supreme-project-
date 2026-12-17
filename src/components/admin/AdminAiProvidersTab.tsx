@@ -94,11 +94,13 @@ export function AdminAiProvidersTab({
   const [providerType, setProviderType] = useState<AiProviderType>('openai_compatible');
   const [baseUrl, setBaseUrl] = useState('https://api.openai.com/v1');
   const [model, setModel] = useState('gpt-4o-mini');
+  const [models, setModels] = useState<string[]>([]);
   const [apiKey, setApiKey] = useState('');
   const [timeoutMs, setTimeoutMs] = useState('8000');
   const [active, setActive] = useState(true);
 
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [verifiedModel, setVerifiedModel] = useState<string | null>(null);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -117,10 +119,12 @@ export function AdminAiProvidersTab({
     setProviderType('openai_compatible');
     setBaseUrl('https://api.openai.com/v1');
     setModel('gpt-4o-mini');
+    setModels([]);
     setApiKey('');
     setTimeoutMs('8000');
     setActive(true);
     setFetchedModels([]);
+    setVerifiedModel(null);
     setFormError(null);
   }
 
@@ -135,10 +139,12 @@ export function AdminAiProvidersTab({
     setProviderType(p.providerType);
     setBaseUrl(p.baseUrl || '');
     setModel(p.model);
+    setModels(p.models?.length ? p.models : [p.model]);
     setApiKey('');
     setTimeoutMs(String(p.timeoutMs || 8000));
     setActive(p.active);
     setFetchedModels([]);
+    setVerifiedModel(null);
     setFormError(null);
     setShowForm(true);
   }
@@ -151,6 +157,8 @@ export function AdminAiProvidersTab({
       setName(preset.id === 'custom_openai' ? 'Custom AI Provider' : preset.label.split(' (')[0]);
     }
     setFetchedModels([]);
+    setVerifiedModel(null);
+    setModels([]);
     setFormError(null);
   }
 
@@ -168,6 +176,7 @@ export function AdminAiProvidersTab({
           providerType,
           baseUrl,
           apiKey,
+          model,
           providerId: editingId ?? undefined,
         }),
       });
@@ -178,10 +187,18 @@ export function AdminAiProvidersTab({
       }
       const list = Array.isArray(data.models) ? (data.models as string[]) : [];
       setFetchedModels(list);
-      if (list.length > 0 && !model.trim()) {
-        setModel(list[0]);
+      setVerifiedModel(data.modelVerified && data.verifiedModel ? String(data.verifiedModel) : null);
+      if (data.verifiedModel) {
+        setModel(String(data.verifiedModel));
       }
-      onBanner(`Loaded ${list.length} model(s) from endpoint.`);
+      if (data.modelVerified && data.verifiedModel) {
+        setModels((current) => Array.from(new Set([...current, String(data.verifiedModel)])));
+        onBanner(`Verified ${String(data.verifiedModel)} with a live test message and added it to this provider.`);
+      } else if (data.verifiedModel) {
+        setFormError(`Models loaded, but ${String(data.verifiedModel)} did not pass the live test: ${String(data.verificationError || 'No response received')}`);
+      } else {
+        onBanner(`Loaded ${list.length} model(s).`);
+      }
     } catch {
       setFormError('Network error while fetching models.');
     } finally {
@@ -191,15 +208,23 @@ export function AdminAiProvidersTab({
 
   async function handleSaveProvider(e: FormEvent) {
     e.preventDefault();
+    if (models.length === 0) {
+      setFormError('Fetch and verify at least one model before saving this provider.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
 
     try {
+      const selectedModels = models.includes(model.trim())
+        ? [model.trim(), ...models.filter((item) => item !== model.trim())]
+        : models;
       const payload: Record<string, unknown> = {
         name: name.trim(),
         providerType,
         baseUrl: providerType === 'openai_compatible' ? baseUrl.trim() : '',
-        model: model.trim(),
+        model: selectedModels[0],
+        models: selectedModels,
         timeoutMs: Number(timeoutMs) || 8000,
         active,
       };
@@ -395,7 +420,7 @@ export function AdminAiProvidersTab({
                 {editingId ? 'Edit AI Provider' : 'Configure New AI Provider'}
               </h3>
               <p className="text-xs text-slate-500">
-                API keys are stored securely on the server and never exposed to storefront shoppers.
+                API keys are encrypted at rest on the server and never returned after saving.
               </p>
             </div>
             {providers.length > 0 && (
@@ -494,7 +519,7 @@ export function AdminAiProvidersTab({
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 required={!editingId && providerType === 'openai_compatible'}
-                placeholder={editingId ? '•••••••••••• (unchanged)' : 'sk-...'}
+                placeholder={editingId && providers.find((provider) => provider.id === editingId)?.hasApiKey ? 'Saved key is hidden; leave blank to keep it' : 'Enter API key'}
                 autoComplete="new-password"
                 className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono-num text-sm text-slate-900 focus:border-[#143326] focus:outline-none"
               />
@@ -531,7 +556,7 @@ export function AdminAiProvidersTab({
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#143326] hover:underline disabled:opacity-60 cursor-pointer"
               >
                 <RefreshCw className={`h-3 w-3 ${fetchingModels ? 'animate-spin' : ''}`} />
-                {fetchingModels ? 'Fetching...' : 'Fetch Available Models'}
+                {fetchingModels ? 'Fetching & testing…' : 'Fetch & verify selected model'}
               </button>
             </div>
             <div className="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -539,7 +564,10 @@ export function AdminAiProvidersTab({
                 type="text"
                 required
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
+                onChange={(e) => {
+                  setModel(e.target.value);
+                  setVerifiedModel(null);
+                }}
                 placeholder={providerType === 'gemini' ? 'gemini-4-hydrogen' : 'gpt-4o-mini'}
                 className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono-num text-sm text-slate-900 focus:border-[#143326] focus:outline-none"
               />
@@ -547,7 +575,10 @@ export function AdminAiProvidersTab({
                 <select
                   value={fetchedModels.includes(model) ? model : ''}
                   onChange={(e) => {
-                    if (e.target.value) setModel(e.target.value);
+                    if (e.target.value) {
+                      setModel(e.target.value);
+                      setVerifiedModel(null);
+                    }
                   }}
                   className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-num text-xs text-slate-800"
                 >
@@ -560,6 +591,37 @@ export function AdminAiProvidersTab({
                 </select>
               )}
             </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const candidate = model.trim();
+                  if (candidate) setModels((current) => Array.from(new Set([...current, candidate])));
+                }}
+                disabled={!model.trim() || models.includes(model.trim()) || verifiedModel !== model.trim()}
+                className="rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+              >
+                Add selected model
+              </button>
+              <span className="text-xs text-slate-500">A short live prompt verifies a model before it can be added. Saved models share this provider&apos;s priority route.</span>
+            </div>
+            {models.length > 0 && (
+              <ul aria-label="Models in this provider route" className="mt-3 flex flex-wrap gap-2">
+                {models.map((savedModel) => (
+                  <li key={savedModel} className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono-num text-xs text-slate-700">
+                    <span>{savedModel}</span>
+                    <button
+                      type="button"
+                      onClick={() => setModels((current) => current.filter((item) => item !== savedModel))}
+                      aria-label={`Remove model ${savedModel}`}
+                      className="font-sans text-slate-500 hover:text-slate-900 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-4">
@@ -574,7 +636,7 @@ export function AdminAiProvidersTab({
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || models.length === 0}
               className="rounded-md bg-[#143326] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1B4332] disabled:opacity-60 cursor-pointer"
             >
               {saving ? 'Saving...' : editingId ? 'Save Provider Changes' : 'Save & Add to Router'}
@@ -654,14 +716,14 @@ export function AdminAiProvidersTab({
                     </div>
 
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-                      <span className="font-mono-num text-slate-700">{p.model}</span>
+                      <span className="font-mono-num text-slate-700">{p.models?.length ? p.models.join(', ') : p.model}</span>
                       <span aria-hidden="true">·</span>
                       <span>
                         {p.providerType === 'gemini' ? 'Google Gemini SDK' : p.baseUrl}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-num">
-                        Key: {p.hasApiKey ? p.apiKeyPreview : 'Server Env'}
+                        {p.hasApiKey ? 'Credential saved · hidden' : 'Using server credential'}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-num">{p.timeoutMs}ms timeout</span>

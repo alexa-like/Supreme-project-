@@ -301,189 +301,7 @@ function createInitialSeedState() {
       createdAt: dayAgo(18)
     }
   ];
-  const products = [
-    {
-      id: "prod-hypertesb",
-      slug: "hypertesb",
-      name: "HypertesB",
-      nameYo: "\xC0gbo HypertesB Imodoye",
-      subtitle: "Imodoye Traditional Liquid Herbal Elixir",
-      subtitleYo: "\xC0gbo \xCCb\xEDl\u1EB9\u0300 Gidi L\xE1ti Ogb\xF3m\u1ECD\u0300\u1E63\u1ECD\u0301",
-      description: "Our flagship herbal formulation prepared in Ogbomoso from hand-selected Nigerian roots, barks, and leaves for holistic vitality, internal balance, and traditional restorative support.",
-      descriptionYo: "\xC0gbo p\xE0t\xE0k\xEC wa t\xED a p\xE8s\xE8 n\xED Ogb\xF3m\u1ECD\u0300\u1E63\u1ECD\u0301 p\u1EB9\u0300l\xFA gb\xF2\u01F9gb\xF2, \xE8\xE8po igi, \xE0ti ew\xE9ko N\xE0\xECj\xEDr\xED\xE0 f\xFAn okun ara, \xECd\u1ECD\u0300gba in\xFA, \xE0ti \xECw\xF2s\xE0n p\xEDp\xE9.",
-      price: 25e3,
-      costPrice: 11500,
-      category: "Healing",
-      imageUrl: "/src/assets/images/product_hypertesb_elixir_1797360491527.jpg",
-      indications: [
-        "Chronic Wellness Support",
-        "Blood Sugar Balance",
-        "Jedi Jedi Care",
-        "Cardiovascular Support",
-        "Respiratory Relief",
-        "Wound & Internal Recovery",
-        "Fibroid Support",
-        "Typhoid & Ulcer Care"
-      ],
-      usageGuide: "Shake bottle well before each serving. Take 2 tablespoons morning and evening after meals, or follow personalised dosage guidance shared via WhatsApp consultation.",
-      usageGuideYo: "Mi \xECg\xF2 n\xE1\xE0 d\xE1ad\xE1a k\xED o t\xF3 mu. Mu \u1E63\xEDb\xED \u0144l\xE1 m\xE9j\xEC l\xE1\xE0\xE1r\u1ECD\u0300 \xE0ti l\xE1l\u1EB9\u0301 l\u1EB9\u0301y\xECn o\xFAnj\u1EB9, t\xE0b\xED t\u1EB9\u0300l\xE9 \xECt\u1ECD\u0301s\u1ECD\u0301n\xE0 WhatsApp wa.",
-      sizeLabel: "750ml Bottle",
-      stockCount: 42,
-      lowStockThreshold: 8,
-      featured: true,
-      trending: true,
-      active: true,
-      createdAt: dayAgo(14),
-      updatedAt: now
-    },
-    {
-      id: "prod-protection-resin",
-      slug: "imodoye-protection-resin-blend",
-      name: "Imodoye Protection Resin & Herb Blend",
-      nameYo: "T\xF9r\xE0r\xED \xC0\xE0b\xF2 Imodoye",
-      subtitle: "Sacred Aromatic Shield Preparation",
-      subtitleYo: "\xC0d\xE0l\xF9 T\xF9r\xE0r\xED \xC0ti Ew\xE9ko \xC0\xE0b\xF2",
-      description: "Ethically harvested traditional African resins, dried sage, and protective botanicals prepared according to ancestral Yoruba methods for personal peace and household safeguarding.",
-      descriptionYo: "T\xF9r\xE0r\xED il\u1EB9\u0300 Ad\xFAl\xE1w\u1ECD\u0300 \xE0ti ew\xE9ko gb\xEDgb\u1EB9 t\xED a \u1E63e n\xED \u1ECD\u0300n\xE0 \xECb\xEDl\u1EB9\u0300 Yor\xF9b\xE1 f\xFAn \xE0l\xE0\xE1f\xED\xE0 \u1ECDk\xE0n \xE0ti \xE0\xE0b\xF2 il\xE9.",
-      price: 18500,
-      costPrice: 8200,
-      category: "Protection",
-      imageUrl: "/src/assets/images/product_protection_blend_1797360491131.jpg",
-      indications: [
-        "Spiritual Shielding",
-        "Home Atmosphere Peace",
-        "Nighttime Restfulness",
-        "Travel Protection"
-      ],
-      usageGuide: "Place a small spoonful onto glowing charcoal or an incense burner at dawn or dusk while setting clear peaceful intentions.",
-      usageGuideYo: "Fi \xECw\u1ECD\u0300n \u1E63\xEDb\xED k\xE9ker\xE9 s\xF3r\xED \xE8\xE9d\xFA gb\xF3n\xE1 n\xED \xE0\xE1r\u1ECD\u0300 t\xE0b\xED \xECr\u1ECD\u0300l\u1EB9\u0301 p\u1EB9\u0300l\xFA \xE0d\xFAr\xE0 \xE0l\xE0\xE1f\xED\xE0.",
-      sizeLabel: "150g Jar & Pouch",
-      stockCount: 28,
-      lowStockThreshold: 5,
-      featured: true,
-      trending: false,
-      active: true,
-      createdAt: dayAgo(11),
-      updatedAt: now
-    },
-    {
-      id: "prod-black-soap-cleansing",
-      slug: "ogbomoso-black-soap-moringa-cleanse",
-      name: "Ogbomoso Herbal Black Soap & Moringa Scrub",
-      nameYo: "\u1ECC\u1E63\u1EB9 D\xFAd\xFA Ogb\xF3m\u1ECD\u0300\u1E63\u1ECD\u0301 & Ew\xE9 Moringa",
-      subtitle: "Pure Botanical Skin & Aura Cleansing",
-      subtitleYo: "\u1ECC\u1E63\u1EB9 \xCCw\u1EB9\u0300n\xF9m\u1ECD\u0301 Ara \xC0ti \u1EB8\u0300m\xED",
-      description: "Cold-crafted traditional Ose Dudu infused with neem, moringa leaf powder, raw shea butter, and camwood for deep skin renewal and refreshing spiritual cleansing.",
-      descriptionYo: "\u1ECC\u1E63\u1EB9 d\xFAd\xFA \xECb\xEDl\u1EB9\u0300 t\xED a p\xF2 m\u1ECD\u0301 ew\xE9 d\u1ECD\u0301g\u1ECD\u0301y\xE1r\xF2, moringa, \xF2r\xED gidi, \xE0ti os\xF9n f\xFAn \xECw\u1EB9\u0300n\xF9m\u1ECD\u0301 ara \xE0ti \xECtura.",
-      price: 12e3,
-      costPrice: 5200,
-      category: "Cleansing",
-      imageUrl: "/src/assets/images/product_cleansing_herbs_1797360491145.jpg",
-      indications: [
-        "Deep Skin Detox",
-        "Spiritual Bath Cleansing",
-        "Blemish & Irritation Relief",
-        "Refreshing Renewal"
-      ],
-      usageGuide: "Lather gently in warm water using a natural sponge, allow botanicals to rest on the skin for 2 minutes, then rinse thoroughly.",
-      usageGuideYo: "F\u1ECD ara r\u1EB9 p\u1EB9\u0300l\xFA omi gb\xF3n\xE1 \xE0ti k\xE0nr\xECnk\xE0n \xECb\xEDl\u1EB9\u0300, j\u1EB9\u0301 k\xED \xF3 d\xFAr\xF3 f\xFAn \xEC\u1E63\u1EB9\u0301j\xFA m\xE9j\xEC k\xED o t\xF3 sanra.",
-      sizeLabel: "400g Twin Pack",
-      stockCount: 35,
-      lowStockThreshold: 6,
-      featured: true,
-      trending: false,
-      active: true,
-      createdAt: dayAgo(9),
-      updatedAt: now
-    },
-    {
-      id: "prod-spiritual-clarity-oil",
-      slug: "ancestral-spiritual-clarity-oil",
-      name: "Ancestral Spiritual Clarity Infusion Oil",
-      nameYo: "\xD2r\xF3r\xF3 \xCCt\xFAs\xEDl\u1EB9\u0300 & \xC0d\xFAr\xE0",
-      subtitle: "Cold-Infused Botanical & Frankincense Drops",
-      subtitleYo: "\xD2r\xF3r\xF3 Ew\xE9ko \xC0ti Frankincense",
-      description: "Slow-macerated botanical carrier oil blended with pure frankincense tears, dried aromatic petals, and sacred herbs to promote mental calm, prayer focus, and favour.",
-      descriptionYo: "\xD2r\xF3r\xF3 \xE0d\xE1nid\xE1 t\xED a r\u1EB9\u0300 p\u1EB9\u0300l\xFA frankincense \xE0ti ew\xE9ko m\xEDm\u1ECD\u0301 f\xFAn \xECb\xE0l\u1EB9\u0300 \u1ECDk\xE0n, \xE0d\xFAr\xE0, \xE0ti ojurere.",
-      price: 22e3,
-      costPrice: 9800,
-      category: "Spiritual Blends",
-      imageUrl: "/src/assets/images/product_spiritual_oil_1797360491374.jpg",
-      indications: [
-        "Prayer & Meditation Focus",
-        "Mental Calmness",
-        "Anointing & Blessing",
-        "Restorative Sleep"
-      ],
-      usageGuide: "Apply 2\u20133 drops to palms, wrists, or forehead before morning devotion or quiet reflection. External use only.",
-      usageGuideYo: "Fi \xECk\xE1n m\xE9j\xEC s\xED m\u1EB9\u0301ta pa \xE0t\u1EB9\u0301l\u1EB9w\u1ECD\u0301 t\xE0b\xED iw\xE1j\xFA or\xED r\u1EB9 \u1E63\xE1\xE1j\xFA \xE0d\xFAr\xE0 \xE0\xE1r\u1ECD\u0300.",
-      sizeLabel: "50ml Amber Dropper",
-      stockCount: 19,
-      lowStockThreshold: 5,
-      featured: false,
-      trending: true,
-      active: true,
-      createdAt: dayAgo(7),
-      updatedAt: now
-    },
-    {
-      id: "prod-agbo-jedi-bitters",
-      slug: "agbo-jedi-digestive-bitters",
-      name: "Agbo Jedi Digestive Bitters",
-      nameYo: "\xC0gbo J\u1EB9\u0300d\xEDj\u1EB9\u0300d\xED & \xCCf\u1ECD\u0300n\xFA",
-      subtitle: "Concentrated Root & Bark Infusion",
-      subtitleYo: "\xC0gbo Gb\xF2\u01F9gb\xF2 K\xEDkoro Gidi",
-      description: "Traditional bitter root decoction formulated for gut comfort, occasional indigestion, piles (jedi jedi), and natural internal cleansing without synthetic preservatives.",
-      descriptionYo: "\xC0gbo gb\xF2\u01F9gb\xF2 \xECb\xEDl\u1EB9\u0300 t\xED \xF3 m\xFAn\xE1d\xF3ko f\xFAn \xECtura ik\xF9n, j\u1EB9\u0300d\xEDj\u1EB9\u0300d\xED, \xE0ti \xECf\u1ECD\u0300n\xFA \xE0d\xE1nid\xE1 l\xE1\xEC s\xED \xE0d\xE0l\xF9.",
-      price: 14500,
-      costPrice: 6400,
-      category: "Herbal Tonics & Roots",
-      imageUrl: "/src/assets/images/product_hypertesb_elixir_1797360491527.jpg",
-      indications: [
-        "Jedi Jedi Relief",
-        "Digestive Comfort",
-        "Internal Bitters Detox"
-      ],
-      usageGuide: "Take 1 shot glass (30ml) diluted with warm water once daily after dinner.",
-      usageGuideYo: "Mu \xECw\u1ECD\u0300n 30ml p\u1EB9\u0300l\xFA omi gb\xF3n\xE1 l\u1EB9\u0301\u1EB9\u0300kan l\xF3j\xFAm\u1ECD\u0301 l\u1EB9\u0301y\xECn o\xFAnj\u1EB9 al\u1EB9\u0301.",
-      sizeLabel: "500ml Bottle",
-      stockCount: 31,
-      lowStockThreshold: 6,
-      featured: false,
-      trending: false,
-      active: true,
-      createdAt: dayAgo(5),
-      updatedAt: now
-    },
-    {
-      id: "prod-space-cleansing-kit",
-      slug: "sacred-home-cleansing-incense-set",
-      name: "Sacred Home & Shop Cleansing Bundle",
-      nameYo: "\xC8t\xF2 \xCCw\u1EB9\u0300n\xF9m\u1ECD\u0301 Il\xE9 & \u1E62\u1ECD\u0301\u1ECD\u0300b\xF9",
-      subtitle: "Complete Space Purification Kit",
-      subtitleYo: "\xC0k\xF3j\u1ECD T\xF9r\xE0r\xED \xC0ti Omi \xCCw\u1EB9\u0300n\xF9m\u1ECD\u0301",
-      description: "Combines aromatic protective resin, dried botanical leaves, and cleansing wash concentrate for clearing stagnant energy in homes, offices, and shops.",
-      descriptionYo: "\xC0k\xF3j\u1ECDp\u1ECD\u0300 t\xF9r\xE0r\xED \xE0\xE0b\xF2, ew\xE9 gb\xEDgb\u1EB9, \xE0ti omi \xECw\u1EB9\u0300n\xF9m\u1ECD\u0301 f\xFAn t\xEDt\xFAn il\xE9, \u1ECD\u0301f\xED\xECs\xEC, t\xE0b\xED \u1E63\u1ECD\u0301\u1ECD\u0300b\xF9 \u1E63e.",
-      price: 28e3,
-      costPrice: 13e3,
-      category: "Spiritual Blends",
-      imageUrl: "/src/assets/images/product_protection_blend_1797360491131.jpg",
-      indications: [
-        "New Home & Shop Blessing",
-        "Atmosphere Purification",
-        "Peace & Clarity"
-      ],
-      usageGuide: "Follow the enclosed step-by-step morning preparation guide or message our herbalist on WhatsApp for personalised direction.",
-      sizeLabel: "Complete 3-Piece Set",
-      stockCount: 4,
-      lowStockThreshold: 5,
-      featured: false,
-      trending: false,
-      active: true,
-      createdAt: dayAgo(3),
-      updatedAt: now
-    }
-  ];
+  const products = [];
   const deliveryZones = [
     {
       id: "southwest",
@@ -951,6 +769,14 @@ var IS_SERVERLESS = Boolean(
 );
 var LOCAL_DATA_DIR = path.resolve(process.cwd(), "data");
 var TMP_DATA_DIR = path.join(os.tmpdir(), "supreme_store_data");
+var PLACEHOLDER_PRODUCT_IDS = /* @__PURE__ */ new Set([
+  "prod-hypertesb",
+  "prod-protection-resin",
+  "prod-black-soap-cleansing",
+  "prod-spiritual-clarity-oil",
+  "prod-agbo-jedi-bitters",
+  "prod-space-cleansing-kit"
+]);
 var currentDataDir = IS_SERVERLESS ? TMP_DATA_DIR : LOCAL_DATA_DIR;
 var currentDbFile = path.join(currentDataDir, "store.json");
 var UPLOADS_DIR = path.join(currentDataDir, "uploads");
@@ -1040,7 +866,7 @@ function ensureLocalDirs() {
 function hydrateLocalState(parsed) {
   const seed = createInitialSeedState();
   const categories = Array.isArray(parsed.categories) && parsed.categories.length > 0 ? parsed.categories : seed.categories;
-  const products = (Array.isArray(parsed.products) ? parsed.products : seed.products).map((p) => {
+  const products = (Array.isArray(parsed.products) ? parsed.products : seed.products).filter((product) => !PLACEHOLDER_PRODUCT_IDS.has(product.id)).map((p) => {
     const seedMatch = seed.products.find((sp) => sp.id === p.id || sp.slug === p.slug);
     return {
       ...p,
@@ -1214,15 +1040,44 @@ function mapSettingsRow(row, fallback) {
     updatedAt: String(row.updated_at ?? fallback.updatedAt)
   };
 }
+function getProviderEncryptionKey() {
+  const secret = process.env.ADMIN_SESSION_SECRET?.trim();
+  if (!secret) throw new Error("Provider credential encryption is not configured.");
+  return crypto.createHash("sha256").update(secret).digest();
+}
+function encryptProviderApiKey(value) {
+  const key = value.trim();
+  if (!key || key.startsWith("enc:v1:")) return key;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getProviderEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(key, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${Buffer.concat([iv, tag, encrypted]).toString("base64")}`;
+}
+function decryptProviderApiKey(value) {
+  const stored = String(value ?? "");
+  if (!stored.startsWith("enc:v1:")) return stored;
+  const payload = Buffer.from(stored.slice(7), "base64");
+  if (payload.length < 29) throw new Error("Stored provider credential is invalid.");
+  const iv = payload.subarray(0, 12);
+  const tag = payload.subarray(12, 28);
+  const encrypted = payload.subarray(28);
+  const decipher = crypto.createDecipheriv("aes-256-gcm", getProviderEncryptionKey(), iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+}
 function mapAiProviderRow(row) {
   const statusRaw = String(row.last_status ?? "untested");
+  const model = String(row.model ?? "");
+  const models = Array.isArray(row.models) ? row.models.map(String).map((item) => item.trim()).filter(Boolean) : [];
   return {
     id: String(row.id),
     name: String(row.name),
     providerType: row.provider_type === "gemini" ? "gemini" : "openai_compatible",
     baseUrl: String(row.base_url ?? ""),
-    model: String(row.model ?? ""),
-    apiKey: String(row.api_key ?? ""),
+    model,
+    models: models.length ? models : model ? [model] : [],
+    apiKey: decryptProviderApiKey(row.api_key),
     priority: Number(row.priority ?? 1),
     active: row.active !== false,
     timeoutMs: Math.max(2e3, Math.min(25e3, Number(row.timeout_ms ?? 8e3))),
@@ -2126,12 +1981,36 @@ var store = {
     const sb = getSupabaseAdminClient();
     if (sb) {
       const { data, error } = await sb.from("ai_providers").select("*").order("priority", { ascending: true });
-      if (!error && data) {
-        return data.map((r) => mapAiProviderRow(r));
+      if (error || !data) throw new Error("AI provider storage is unavailable.");
+      if (data) {
+        const rows = data;
+        const providers2 = rows.map(mapAiProviderRow);
+        for (const row of rows) {
+          const storedKey = String(row.api_key ?? "");
+          if (storedKey && !storedKey.startsWith("enc:v1:")) {
+            await sb.from("ai_providers").update({ api_key: encryptProviderApiKey(storedKey) }).eq("id", String(row.id));
+          }
+        }
+        return providers2;
       }
     }
-    const list = [...readLocalState().aiProviders ?? []].sort((a, b) => a.priority - b.priority);
-    return list;
+    const state = readLocalState();
+    const list = [...state.aiProviders ?? []].sort((a, b) => a.priority - b.priority);
+    let migratedPlaintextKey = false;
+    const providers = list.map((provider) => {
+      const storedKey = String(provider.apiKey ?? "");
+      if (storedKey && !storedKey.startsWith("enc:v1:")) migratedPlaintextKey = true;
+      return {
+        ...provider,
+        models: provider.models?.length ? provider.models : provider.model ? [provider.model] : [],
+        apiKey: decryptProviderApiKey(storedKey)
+      };
+    });
+    if (migratedPlaintextKey) {
+      state.aiProviders = providers.map((provider) => ({ ...provider, apiKey: encryptProviderApiKey(provider.apiKey) }));
+      writeLocalState(state);
+    }
+    return providers;
   },
   async createAiProvider(input) {
     const existing = await this.getAiProviders();
@@ -2153,7 +2032,8 @@ var store = {
         provider_type: provider.providerType,
         base_url: provider.baseUrl,
         model: provider.model,
-        api_key: provider.apiKey,
+        models: provider.models,
+        api_key: encryptProviderApiKey(provider.apiKey),
         priority: provider.priority,
         active: provider.active,
         timeout_ms: provider.timeoutMs,
@@ -2161,10 +2041,12 @@ var store = {
         created_at: now,
         updated_at: now
       }).select().single();
-      if (!error && data) return mapAiProviderRow(data);
+      if (error || !data) throw new Error("AI provider could not be saved to shared storage.");
+      return mapAiProviderRow(data);
     }
     const state = readLocalState();
-    state.aiProviders = [...state.aiProviders ?? [], provider].sort(
+    const storedProvider = { ...provider, apiKey: encryptProviderApiKey(provider.apiKey) };
+    state.aiProviders = [...state.aiProviders ?? [], storedProvider].sort(
       (a, b) => a.priority - b.priority
     );
     writeLocalState(state);
@@ -2179,7 +2061,8 @@ var store = {
       if (patch.providerType !== void 0) dbPatch.provider_type = patch.providerType;
       if (patch.baseUrl !== void 0) dbPatch.base_url = patch.baseUrl;
       if (patch.model !== void 0) dbPatch.model = patch.model;
-      if (patch.apiKey !== void 0) dbPatch.api_key = patch.apiKey;
+      if (patch.models !== void 0) dbPatch.models = patch.models;
+      if (patch.apiKey !== void 0) dbPatch.api_key = encryptProviderApiKey(patch.apiKey);
       if (patch.priority !== void 0) dbPatch.priority = patch.priority;
       if (patch.active !== void 0) dbPatch.active = patch.active;
       if (patch.timeoutMs !== void 0) dbPatch.timeout_ms = patch.timeoutMs;
@@ -2188,22 +2071,26 @@ var store = {
       if (patch.lastError !== void 0) dbPatch.last_error = patch.lastError;
       if (patch.lastTestedAt !== void 0) dbPatch.last_tested_at = patch.lastTestedAt;
       const { data, error } = await sb.from("ai_providers").update(dbPatch).eq("id", id).select().single();
-      if (!error && data) return mapAiProviderRow(data);
+      if (error || !data) throw new Error("AI provider changes could not be saved to shared storage.");
+      return mapAiProviderRow(data);
     }
     const state = readLocalState();
     const list = state.aiProviders ?? [];
     const idx = list.findIndex((p) => p.id === id);
     if (idx === -1) return null;
-    list[idx] = { ...list[idx], ...patch, id, updatedAt: now };
+    const storedKey = patch.apiKey !== void 0 ? encryptProviderApiKey(patch.apiKey) : list[idx].apiKey;
+    list[idx] = { ...list[idx], ...patch, apiKey: storedKey, id, updatedAt: now };
     state.aiProviders = [...list].sort((a, b) => a.priority - b.priority);
     writeLocalState(state);
-    return state.aiProviders.find((p) => p.id === id) ?? null;
+    const updated = state.aiProviders.find((p) => p.id === id);
+    return updated ? { ...updated, apiKey: decryptProviderApiKey(updated.apiKey) } : null;
   },
   async deleteAiProvider(id) {
     const sb = getSupabaseAdminClient();
     if (sb) {
       const { error } = await sb.from("ai_providers").delete().eq("id", id);
-      if (!error) return true;
+      if (error) throw new Error("AI provider could not be removed from shared storage.");
+      return true;
     }
     const state = readLocalState();
     const list = state.aiProviders ?? [];
@@ -2241,7 +2128,10 @@ var store = {
       return normalized;
     }
     const state = readLocalState();
-    state.aiProviders = normalized;
+    state.aiProviders = normalized.map((provider) => ({
+      ...provider,
+      apiKey: encryptProviderApiKey(provider.apiKey)
+    }));
     writeLocalState(state);
     return normalized;
   },
@@ -2389,12 +2279,6 @@ function buildModelsListUrl(baseUrl) {
   }
   return `${clean}/models`;
 }
-function maskApiKey(key) {
-  const trimmed = key.trim();
-  if (!trimmed) return "";
-  if (trimmed.length <= 8) return "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
-  return `${trimmed.slice(0, 4)}\u2022\u2022\u2022\u2022${trimmed.slice(-4)}`;
-}
 function sanitizeProviderForAdmin(provider) {
   return {
     id: provider.id,
@@ -2402,8 +2286,8 @@ function sanitizeProviderForAdmin(provider) {
     providerType: provider.providerType,
     baseUrl: provider.baseUrl,
     model: provider.model,
+    models: provider.models,
     hasApiKey: Boolean(provider.apiKey.trim()),
-    apiKeyPreview: maskApiKey(provider.apiKey),
     priority: provider.priority,
     active: provider.active,
     timeoutMs: provider.timeoutMs,
@@ -2723,6 +2607,51 @@ async function fetchModelsForEndpoint(params) {
     clearTimeout(timer);
   }
 }
+async function generateAdminProductAssist(params) {
+  const [allProviders, settings, products, deliveryZones, faqs] = await Promise.all([
+    store.getAiProviders(),
+    store.getSettings(),
+    store.getProducts(false),
+    store.getDeliveryZones(),
+    store.getFaqs()
+  ]);
+  const candidates = allProviders.filter((provider) => provider.active && (provider.providerType === "gemini" ? Boolean(provider.apiKey.trim() || process.env.GEMINI_API_KEY?.trim()) : Boolean(provider.baseUrl.trim() && provider.apiKey.trim()))).sort((a, b) => a.priority - b.priority).flatMap((provider) => (provider.models.length ? provider.models : [provider.model]).map((model) => ({ ...provider, model })));
+  if (!candidates.length) throw new Error("Enable an AI provider with a saved API key before using product assistance.");
+  const catalogContext = buildBusinessContext({ settings, products, deliveryZones, faqs, language: "en" });
+  const systemPrompt = [
+    "You are the private product-content assistant for the Supreme Talented admin team.",
+    "Use the provided live product catalog and store context. Do not invent ingredients, health claims, certifications, or product facts.",
+    "For descriptions, improve clarity and professionalism while preserving every supplied fact. Return only the revised description.",
+    "For image briefs, return a practical image-edit prompt for a human or compatible image editor. Do not claim you changed the image.",
+    catalogContext
+  ].join("\\n\\n");
+  const productContext = [
+    `Task: ${params.kind}`,
+    `Product name: ${params.name}`,
+    `Category: ${params.category}`,
+    `Price: ${Number.isFinite(params.price) ? params.price : "not provided"}`,
+    `Current description: ${params.description || "not provided"}`,
+    `Known indications: ${(params.indications ?? []).join(", ") || "not provided"}`,
+    `Usage guide: ${params.usageGuide || "not provided"}`,
+    `Image editing goal: ${params.imageGoal || "not provided"}`
+  ].join("\\n");
+  const errors = [];
+  for (const provider of candidates) {
+    try {
+      const text = await invokeProvider({
+        provider,
+        systemPrompt,
+        history: [],
+        userMessage: productContext,
+        structuredJson: false
+      });
+      return { text, provider: `${provider.name} \xB7 ${provider.model}` };
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : "Provider request failed");
+    }
+  }
+  throw new Error(`All configured AI routes failed: ${errors.slice(0, 2).join("; ")}`);
+}
 async function routeAssistantChat(params) {
   const { message, history, language } = params;
   const startedAt = Date.now();
@@ -2733,8 +2662,10 @@ async function routeAssistantChat(params) {
     store.getDeliveryZones(),
     store.getFaqs()
   ]);
-  const activeProviders = allProviders.filter((p) => p.active && (p.providerType === "gemini" ? Boolean(p.apiKey.trim() || process.env.GEMINI_API_KEY?.trim()) : Boolean(p.baseUrl.trim() && p.model.trim()))).sort((a, b) => a.priority - b.priority);
-  const candidates = [...activeProviders];
+  const activeProviders = allProviders.filter((p) => p.active && (p.providerType === "gemini" ? Boolean(p.apiKey.trim() || process.env.GEMINI_API_KEY?.trim()) : Boolean(p.baseUrl.trim() && (p.models.length > 0 || p.model.trim())))).sort((a, b) => a.priority - b.priority);
+  const candidates = activeProviders.flatMap(
+    (provider) => (provider.models.length ? provider.models : [provider.model]).map((model) => ({ ...provider, model }))
+  );
   if (allProviders.length === 0 && process.env.GEMINI_API_KEY?.trim()) {
     const now = (/* @__PURE__ */ new Date()).toISOString();
     candidates.push({
@@ -2743,6 +2674,7 @@ async function routeAssistantChat(params) {
       providerType: "gemini",
       baseUrl: "",
       model: "gemini-4-hydrogen",
+      models: ["gemini-4-hydrogen"],
       apiKey: process.env.GEMINI_API_KEY.trim(),
       priority: 1,
       active: true,
@@ -2782,7 +2714,7 @@ async function routeAssistantChat(params) {
         reply: parsed.reply,
         recommendedProducts: parsed.recommendedProducts,
         language,
-        providerUsed: provider.name,
+        providerUsed: `${provider.name} \xB7 ${provider.model}`,
         fallbackUsed: i > 0,
         latencyMs
       };
@@ -3998,6 +3930,43 @@ function createExpressApp() {
       res.status(500).json({ error: "Image upload failed." });
     }
   });
+  app2.post("/api/admin/ai-assist/product", requireAdmin, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const kind = body.kind === "image_brief" ? "image_brief" : body.kind === "description" ? "description" : null;
+      const name = String(body.name ?? "").trim().slice(0, 160);
+      const category = String(body.category ?? "").trim().slice(0, 100);
+      const description = String(body.description ?? "").trim().slice(0, 2500);
+      const imageGoal = String(body.imageGoal ?? "").trim().slice(0, 800);
+      const indications = Array.isArray(body.indications) ? body.indications.map((item) => String(item).trim().slice(0, 100)).filter(Boolean).slice(0, 12) : [];
+      if (!kind || name.length < 2) {
+        res.status(400).json({ error: "Choose a product and an assistance type." });
+        return;
+      }
+      if (kind === "description" && description.length < 10) {
+        res.status(400).json({ error: "Write a few product details before asking AI to enhance them." });
+        return;
+      }
+      if (kind === "image_brief" && imageGoal.length < 5) {
+        res.status(400).json({ error: "Describe the image change you want." });
+        return;
+      }
+      const result = await generateAdminProductAssist({
+        kind,
+        name,
+        category,
+        description,
+        imageGoal,
+        indications,
+        usageGuide: String(body.usageGuide ?? "").trim().slice(0, 1e3),
+        price: Number.isFinite(Number(body.price)) ? Number(body.price) : void 0
+      });
+      res.json(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Product AI assistance failed.";
+      res.status(503).json({ error: message });
+    }
+  });
   app2.post("/api/admin/products", requireAdmin, async (req, res) => {
     try {
       const b = req.body ?? {};
@@ -4010,7 +3979,7 @@ function createExpressApp() {
       const price = Number(b.price);
       const costPrice = b.costPrice !== void 0 && b.costPrice !== "" ? Math.max(0, Number(b.costPrice)) : 0;
       const category = String(b.category ?? "Healing").trim();
-      const imageUrl = String(b.imageUrl ?? "/src/assets/images/product_hypertesb_elixir_1797360491527.jpg").trim();
+      const imageUrl = String(b.imageUrl ?? "").trim();
       const sizeLabel = String(b.sizeLabel ?? "Standard").trim() || "Standard";
       const usageGuide = String(b.usageGuide ?? "").trim();
       const usageGuideYo = b.usageGuideYo ? String(b.usageGuideYo).trim() : void 0;
@@ -4019,6 +3988,10 @@ function createExpressApp() {
       const indications = Array.isArray(b.indications) ? b.indications.map((s) => String(s).trim()).filter(Boolean) : String(b.indications ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       if (name.length < 2) {
         res.status(400).json({ error: "Product name must be at least 2 characters." });
+        return;
+      }
+      if (description.length < 10) {
+        res.status(400).json({ error: "Add a product description of at least 10 characters." });
         return;
       }
       if (!Number.isFinite(price) || price <= 0) {
@@ -4031,8 +4004,8 @@ function createExpressApp() {
         res.status(400).json({ error: "Select an existing category or add it first." });
         return;
       }
-      if (!isSafeMediaUrl(imageUrl)) {
-        res.status(400).json({ error: "Provide a valid image URL or uploaded image." });
+      if (!imageUrl || !isSafeMediaUrl(imageUrl)) {
+        res.status(400).json({ error: "Upload a product image or provide a valid image URL." });
         return;
       }
       const created = await store.createProduct({
@@ -4041,7 +4014,7 @@ function createExpressApp() {
         nameYo,
         subtitle,
         subtitleYo,
-        description: description || "Traditional Nigerian herbal wellness formulation.",
+        description,
         descriptionYo,
         price,
         costPrice,
@@ -4366,7 +4339,31 @@ function createExpressApp() {
         res.status(400).json({ error: result.error, models: [] });
         return;
       }
-      res.json(result);
+      const requestedModel = String(b.model ?? "").trim();
+      const verifiedModel = result.models.includes(requestedModel) ? requestedModel : result.models[0];
+      let modelVerified = false;
+      let verificationError;
+      if (verifiedModel) {
+        const stored = b.providerId ? (await store.getAiProviders()).find((provider) => provider.id === String(b.providerId)) : void 0;
+        const probe = {
+          id: stored?.id ?? "unsaved-model-probe",
+          name: stored?.name ?? "New provider model check",
+          providerType,
+          baseUrl: providerType === "openai_compatible" ? baseUrl || stored?.baseUrl || "" : "",
+          model: verifiedModel,
+          models: [verifiedModel],
+          apiKey: apiKey || stored?.apiKey || "",
+          priority: stored?.priority ?? 1,
+          active: true,
+          timeoutMs: Math.min(stored?.timeoutMs ?? 8e3, 1e4),
+          createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        };
+        const probeResult = await testAiProviderConnection(probe);
+        modelVerified = probeResult.ok;
+        verificationError = probeResult.error;
+      }
+      res.json({ ...result, verifiedModel, modelVerified, verificationError });
     } catch {
       res.status(500).json({ error: "Failed to fetch available models.", models: [] });
     }
@@ -4377,7 +4374,10 @@ function createExpressApp() {
       const name = String(b.name ?? "").trim();
       const providerType = b.providerType === "gemini" ? "gemini" : "openai_compatible";
       const rawBaseUrl = String(b.baseUrl ?? "").trim();
-      const model = String(b.model ?? "").trim();
+      const requestedModels = Array.isArray(b.models) ? b.models.map((item) => String(item).trim()).filter(Boolean) : [];
+      const modelInput = String(b.model ?? "").trim();
+      const models = Array.from(new Set([modelInput, ...requestedModels].filter(Boolean))).slice(0, 20);
+      const model = models[0] ?? "";
       const apiKey = String(b.apiKey ?? "").trim();
       const active = b.active !== false;
       const timeoutMs = Math.max(2e3, Math.min(25e3, Number(b.timeoutMs ?? 8e3)));
@@ -4410,6 +4410,7 @@ function createExpressApp() {
         providerType,
         baseUrl: normalizedBaseUrl,
         model,
+        models,
         apiKey,
         active,
         timeoutMs
@@ -4454,13 +4455,22 @@ function createExpressApp() {
         }
         patch.name = name;
       }
-      if (b.model !== void 0) {
+      if (b.models !== void 0) {
+        const models = Array.isArray(b.models) ? Array.from(new Set(b.models.map((item) => String(item).trim()).filter(Boolean))).slice(0, 20) : [];
+        if (models.length === 0) {
+          res.status(400).json({ error: "Add at least one valid model." });
+          return;
+        }
+        patch.models = models;
+        patch.model = models[0];
+      } else if (b.model !== void 0) {
         const model = String(b.model).trim();
         if (!model) {
           res.status(400).json({ error: "Model name is required." });
           return;
         }
         patch.model = model;
+        patch.models = [model];
       }
       if (b.baseUrl !== void 0) {
         if (nextType === "openai_compatible") {
